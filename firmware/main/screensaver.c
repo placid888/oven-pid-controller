@@ -50,14 +50,14 @@ static void draw_screensaver_card(float top_temp, float bot_temp, const char *mo
     snprintf(time_buf, sizeof(time_buf), "%02d:%02d:%02d", hh, mm, ss);
     gfx_draw_string(x + 28, y + 10, time_buf, COLOR_CYAN, COLOR_BG_DARK, 3);
 
-    char temp_buf[32];
-    snprintf(temp_buf, sizeof(temp_buf), "T:%5.1fC  B:%5.1fC", top_temp, bot_temp);
-    gfx_draw_string(x + 12, y + 48, temp_buf, COLOR_AMBER, COLOR_BG_DARK, 1);
+    char temp_buf[36];
+    snprintf(temp_buf, sizeof(temp_buf), "上火%4.1fC 下火%4.1fC", top_temp, bot_temp);
+    gfx_draw_utf8(x + 8, y + 46, temp_buf, COLOR_AMBER, COLOR_BG_DARK);
 
-    char status_buf[36];
-    snprintf(status_buf, sizeof(status_buf), "MODE: %-10s [TAP WAKE]",
-             mode_text ? mode_text : "STANDBY");
-    gfx_draw_string(x + 12, y + 68, status_buf, COLOR_GRAY, COLOR_BG_DARK, 1);
+    char status_buf[40];
+    snprintf(status_buf, sizeof(status_buf), "%s  [輕觸喚醒]",
+             mode_text ? mode_text : "待機");
+    gfx_draw_utf8(x + 12, y + 68, status_buf, COLOR_GRAY, COLOR_BG_DARK);
 }
 
 void screensaver_init(uint32_t timeout_sec)

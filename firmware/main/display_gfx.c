@@ -5,6 +5,7 @@
 
 #include "display_gfx.h"
 #include "board_pins.h"
+#include "font_zh16.h"
 
 #include <string.h>
 #include <stdlib.h>
@@ -395,5 +396,141 @@ void gfx_draw_button(int x, int y, int w, int h, const char *label,
         int tx = x + (w - tw) / 2;
         int ty = y + (h - th) / 2;
         gfx_draw_string(tx, ty, label, text_color, bg, scale);
+    }
+}
+
+/**
+ * @brief 二分搜尋 16x16 繁體中文字庫
+ */
+static const uint8_t *find_zh16_glyph(uint32_t cp)
+{
+    int lo = 0;
+    int hi = FONT_ZH16_COUNT - 1;
+    while (lo <= hi) {
+        int mid = (lo + hi) / 2;
+        uint32_t mcp = s_font_zh16[mid].codepoint;
+        if (mcp == cp) {
+            return s_font_zh16[mid].rows;
+        } else if (mcp < cp) {
+            lo = mid + 1;
+        } else {
+            hi = mid - 1;
+        }
+    }
+    return NULL;
+}
+
+static void draw_zh16_glyph(int x, int y, const uint8_t *rows, uint16_t fg, uint16_t bg)
+{
+    if (s_panel == NULL || s_dma_buf == NULL || rows == NULL) {
+        return;
+    }
+    if (x < 0 || y < 0 || x + 16 > GFX_WIDTH || y + 16 > GFX_HEIGHT) {
+        return;
+    }
+
+    for (int r = 0; r < 16; r++) {
+        uint8_t b0 = rows[r * 2];
+        uint8_t b1 = rows[r * 2 + 1];
+        for (int c = 0; c < 8; c++) {
+            s_dma_buf[r * 16 + c]     = (b0 & (0x80 >> c)) ? fg : bg;
+            s_dma_buf[r * 16 + c + 8] = (b1 & (0x80 >> c)) ? fg : bg;
+        }
+    }
+    lcd_draw_sync(x, y, x + 16, y + 16, s_dma_buf);
+}
+
+/**
+ * @brief 解碼下一個 UTF-8 字元並回傳前進位元組數
+ */
+static int decode_utf8_next(const char *s, uint32_t *out_cp)
+{
+    uint8_t c0 = (uint8_t)s[0];
+    if (c0 < 0x80) {
+        *out_cp = c0;
+        return 1;
+    } else if ((c0 & 0xE0) == 0xC0 && s[1] != '\0') {
+        *out_cp = ((uint32_t)(c0 & 0x1F) << 6) | (uint32_t)((uint8_t)s[1] & 0x3F);
+        return 2;
+    } else if ((c0 & 0xF0) == 0xE0 && s[1] != '\0' && s[2] != '\0') {
+        *out_cp = ((uint32_t)(c0 & 0x0F) << 12) |
+                  ((uint32_t)((uint8_t)s[1] & 0x3F) << 6) |
+                  (uint32_t)((uint8_t)s[2] & 0x3F);
+        return 3;
+    }
+    *out_cp = '?';
+    return 1;
+}
+
+static int measure_utf8_width(const char *s)
+{
+    int w = 0;
+    while (*s != '\0') {
+        uint32_t cp = 0;
+        int step = decode_utf8_next(s, &cp);
+        w += (cp < 0x80) ? 8 : 16;
+        s += step;
+    }
+    return w;
+}
+
+void gfx_draw_utf8(int x, int y, const char *utf8_str, uint16_t fg, uint16_t bg)
+{
+    if (utf8_str == NULL) {
+        return;
+    }
+    int cx = x;
+    const char *p = utf8_str;
+    while (*p != '\0') {
+        uint32_t cp = 0;
+        int step = decode_utf8_next(p, &cp);
+        if (cp < 0x80) {
+            if (cx + 8 > GFX_WIDTH) {
+                break;
+            }
+            /* ASCII 垂直置中對齊 16px 中文字高度 */
+            gfx_fill_rect(cx, y, 8, 16, bg);
+            gfx_draw_char(cx + 1, y + 4, (char)cp, fg, bg, 1);
+            cx += 8;
+        } else {
+            if (cx + 16 > GFX_WIDTH) {
+                break;
+            }
+            const uint8_t *rows = find_zh16_glyph(cp);
+            if (rows != NULL) {
+                draw_zh16_glyph(cx, y, rows, fg, bg);
+            } else {
+                gfx_fill_rect(cx, y, 16, 16, bg);
+                gfx_draw_char(cx + 5, y + 4, '?', fg, bg, 1);
+            }
+            cx += 16;
+        }
+        p += step;
+    }
+}
+
+void gfx_draw_utf8_centered(int y, const char *utf8_str, uint16_t fg, uint16_t bg)
+{
+    if (utf8_str == NULL) {
+        return;
+    }
+    int total_w = measure_utf8_width(utf8_str);
+    int x = (GFX_WIDTH - total_w) / 2;
+    if (x < 0) {
+        x = 0;
+    }
+    gfx_draw_utf8(x, y, utf8_str, fg, bg);
+}
+
+void gfx_draw_button_utf8(int x, int y, int w, int h, const char *label,
+                          uint16_t bg, uint16_t border, uint16_t text_color)
+{
+    gfx_fill_rect(x, y, w, h, bg);
+    gfx_draw_rect(x, y, w, h, border);
+    if (label != NULL) {
+        int tw = measure_utf8_width(label);
+        int tx = x + (w - tw) / 2;
+        int ty = y + (h - 16) / 2;
+        gfx_draw_utf8(tx, ty, label, text_color, bg);
     }
 }

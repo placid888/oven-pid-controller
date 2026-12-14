@@ -202,9 +202,9 @@ static void wait_calibration_tap(int target_x, int target_y, const char *step_la
                                  uint16_t *out_rx, uint16_t *out_ry)
 {
     gfx_fill_screen(COLOR_BG_DARK);
-    gfx_draw_string_centered(86, "TOUCH CALIBRATION", COLOR_CYAN, COLOR_BG_DARK, 2);
-    gfx_draw_string_centered(116, step_label, COLOR_WHITE, COLOR_BG_DARK, 1);
-    gfx_draw_string_centered(136, "Tap the crosshair accurately", COLOR_GRAY, COLOR_BG_DARK, 1);
+    gfx_draw_utf8_centered(82, "觸控螢幕校正", COLOR_CYAN, COLOR_BG_DARK);
+    gfx_draw_utf8_centered(110, step_label, COLOR_WHITE, COLOR_BG_DARK);
+    gfx_draw_utf8_centered(134, "請點選橘色準星中心", COLOR_GRAY, COLOR_BG_DARK);
     gfx_draw_crosshair(target_x, target_y, 14, COLOR_ORANGE);
 
     /* 等待上一次觸碰完全放開 */
@@ -248,9 +248,9 @@ esp_err_t touch_run_calibration(void)
     uint16_t rx2 = 0, ry2 = 0;
     uint16_t rx3 = 0, ry3 = 0;
 
-    wait_calibration_tap(CAL_X1, CAL_Y1, "STEP 1/3: TOP-LEFT", &rx1, &ry1);
-    wait_calibration_tap(CAL_X2, CAL_Y2, "STEP 2/3: TOP-RIGHT", &rx2, &ry2);
-    wait_calibration_tap(CAL_X3, CAL_Y3, "STEP 3/3: BOTTOM-RIGHT", &rx3, &ry3);
+    wait_calibration_tap(CAL_X1, CAL_Y1, "步驟 1/3: 左上角", &rx1, &ry1);
+    wait_calibration_tap(CAL_X2, CAL_Y2, "步驟 2/3: 右上角", &rx2, &ry2);
+    wait_calibration_tap(CAL_X3, CAL_Y3, "步驟 3/3: 右下角", &rx3, &ry3);
 
     int32_t dx = abs((int32_t)rx2 - (int32_t)rx1);
     int32_t dy = abs((int32_t)ry2 - (int32_t)ry1);
@@ -289,7 +289,7 @@ esp_err_t touch_run_calibration(void)
 
     audio_sfx_play(SFX_CONFIRM);
     gfx_fill_screen(COLOR_BG_DARK);
-    gfx_draw_string_centered(105, "CALIBRATION SAVED!", COLOR_GREEN, COLOR_BG_DARK, 2);
+    gfx_draw_utf8_centered(106, "觸控校正完成!", COLOR_GREEN, COLOR_BG_DARK);
     vTaskDelay(pdMS_TO_TICKS(650));
     return ESP_OK;
 }

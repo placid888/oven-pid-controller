@@ -1,11 +1,16 @@
 idf_component_register(
     SRCS
         "app_main.c"
+        "app_state.c"
+        "pid_controller.c"
+        "oven_hal.c"
+        "control_task.c"
         "display_gfx.c"
         "audio_sfx.c"
         "touch_xpt2046.c"
         "boot_anim.c"
         "screensaver.c"
+        "ui_main.c"
     INCLUDE_DIRS
         "."
     REQUIRES

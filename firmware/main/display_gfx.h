@@ -95,9 +95,25 @@ void gfx_draw_string(int x, int y, const char *str, uint16_t fg, uint16_t bg, ui
 void gfx_draw_string_centered(int y, const char *str, uint16_t fg, uint16_t bg, uint8_t scale);
 
 /**
- * @brief 繪製帶邊框與標籤的按鈕
+ * @brief 繪製帶邊框與標籤的按鈕（純 ASCII）
  */
 void gfx_draw_button(int x, int y, int w, int h, const char *label,
                      uint16_t bg, uint16_t border, uint16_t text_color, uint8_t scale);
+
+/**
+ * @brief 繪製 UTF-8 中英混排字串（繁體中文 16x16，ASCII 自動對齊 16px 高度）
+ */
+void gfx_draw_utf8(int x, int y, const char *utf8_str, uint16_t fg, uint16_t bg);
+
+/**
+ * @brief 水平置中繪製 UTF-8 中英混排字串
+ */
+void gfx_draw_utf8_centered(int y, const char *utf8_str, uint16_t fg, uint16_t bg);
+
+/**
+ * @brief 繪製帶邊框與繁體中文標籤的按鈕
+ */
+void gfx_draw_button_utf8(int x, int y, int w, int h, const char *label,
+                          uint16_t bg, uint16_t border, uint16_t text_color);
 
 #endif /* DISPLAY_GFX_H */
