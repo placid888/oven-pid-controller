@@ -2,6 +2,9 @@ package com.ovenpid.app.ui
 
 import android.app.Application
 import android.content.Context
+import android.net.ConnectivityManager
+import android.net.Network
+import android.net.NetworkCapabilities
 import android.net.Uri
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
@@ -9,6 +12,7 @@ import com.ovenpid.app.data.MqttCloudClient
 import com.ovenpid.app.data.MqttConfig
 import com.ovenpid.app.data.OvenRepository
 import com.ovenpid.app.data.OvenStatus
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -39,6 +43,17 @@ class OvenViewModel(application: Application) : AndroidViewModel(application) {
     private val repo = OvenRepository()
     private val mqttClient = MqttCloudClient()
     private val prefs = application.getSharedPreferences("oven_prefs", Context.MODE_PRIVATE)
+    private val connMgr = application.getSystemService(Context.CONNECTIVITY_SERVICE) as ConnectivityManager
+    private var connectJob: Job? = null
+
+    private val networkCallback = object : ConnectivityManager.NetworkCallback() {
+        override fun onAvailable(network: Network) {
+            // Wi-Fi 與 4G/5G 切換時自動重新選擇最佳連線通道
+            if (!_uiState.value.isScanning) {
+                smartConnect()
+            }
+        }
+    }
 
     private val _uiState = MutableStateFlow(
         OvenUiState(
@@ -55,7 +70,17 @@ class OvenViewModel(application: Application) : AndroidViewModel(application) {
     val uiState: StateFlow<OvenUiState> = _uiState.asStateFlow()
 
     init {
-        discoverAndConnect()
+        try {
+            connMgr.registerDefaultNetworkCallback(networkCallback)
+        } catch (_: Exception) {
+        }
+        smartConnect()
+    }
+
+    private fun isOnWifiNetwork(): Boolean {
+        val net = connMgr.activeNetwork ?: return false
+        val caps = connMgr.getNetworkCapabilities(net) ?: return false
+        return caps.hasTransport(NetworkCapabilities.TRANSPORT_WIFI)
     }
 
     fun updateIpInput(newIp: String) {
@@ -63,33 +88,56 @@ class OvenViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     /**
-     * 智慧雙軌自動連線：優先搜尋家用區網直連；若在外面（4G/5G）找不到且已設定 MQTT，自動切換雲端 TLS
+     * 一鍵智慧連線：
+     * - 目前在 4G/5G -> 零等待直接走雲端 MQTT TLS
+     * - 目前在 Wi-Fi -> 極速（~1秒）探測家裡區網 ESP32，找到就走區網直連，找不到自動無縫切雲端 MQTT TLS
      */
-    fun discoverAndConnect() {
-        viewModelScope.launch {
-            _uiState.update { it.copy(isScanning = true, connMessage = "正在區網自動搜尋烤箱...") }
-            val res = repo.discoverOvenIp()
-            res.onSuccess { foundIp ->
-                saveIp(foundIp)
-                _uiState.update {
-                    it.copy(ip = foundIp, isScanning = false, channel = ConnChannel.LAN, connMessage = "找到區網烤箱 $foundIp")
-                }
-                connectLanInternal(foundIp)
-            }.onFailure {
-                _uiState.update { it.copy(isScanning = false) }
-                // 若有設定雲端 MQTT，嘗試直接測試舊 IP，失敗就自動切雲端
-                val fallbackIp = _uiState.value.ip.trim()
-                val lanTry = if (fallbackIp.isNotBlank()) repo.fetchStatus(fallbackIp) else Result.failure(Exception("No IP"))
-                if (lanTry.isSuccess) {
-                    connectLanInternal(fallbackIp)
-                } else if (_uiState.value.mqttConfig.host.isNotBlank()) {
-                    connectCloud()
+    fun smartConnect() {
+        connectJob?.cancel()
+        connectJob = viewModelScope.launch {
+            val hasCloud = _uiState.value.mqttConfig.host.isNotBlank()
+
+            if (!isOnWifiNetwork()) {
+                if (hasCloud) {
+                    _uiState.update { it.copy(isScanning = false, connMessage = "偵測為行動網路，秒切雲端連線...") }
+                    connectCloudInternal()
                 } else {
-                    _uiState.update { it.copy(isConnected = false, connMessage = "未找到區網烤箱（可在「裝置OTA」設定雲端跨網）") }
+                    _uiState.update { it.copy(isScanning = false, isConnected = false, connMessage = "目前為行動網路，請先於設定填入雲端 MQTT") }
                 }
+                return@launch
+            }
+
+            _uiState.update { it.copy(isScanning = true, connMessage = "偵測 Wi-Fi，快速尋找區網烤箱...") }
+
+            // 1. 先用 1.2 秒快速測試上次記憶的區網 IP（最常命中，速度最快）
+            val savedIp = _uiState.value.ip.trim()
+            if (savedIp.isNotBlank() && repo.fetchStatus(savedIp, fastProbe = true).isSuccess) {
+                _uiState.update { it.copy(isScanning = false) }
+                connectLanInternal(savedIp)
+                return@launch
+            }
+
+            // 2. 若 IP 變動，再用 900ms UDP 廣播快速掃描區網
+            val udpRes = repo.discoverOvenIp(timeoutMs = 900)
+            if (udpRes.isSuccess) {
+                val foundIp = udpRes.getOrThrow()
+                saveIp(foundIp)
+                _uiState.update { it.copy(ip = foundIp, isScanning = false) }
+                connectLanInternal(foundIp)
+                return@launch
+            }
+
+            // 3. 不在自家區網（例如公司／外面 Wi-Fi）-> 自動無縫切雲端 MQTT TLS
+            _uiState.update { it.copy(isScanning = false) }
+            if (hasCloud) {
+                connectCloudInternal()
+            } else {
+                _uiState.update { it.copy(isConnected = false, connMessage = "找不到區網烤箱（請先於設定填入雲端 MQTT）") }
             }
         }
     }
+
+    fun discoverAndConnect() = smartConnect()
 
     fun connectToCurrentIp() {
         val ip = _uiState.value.ip.trim()
@@ -124,27 +172,30 @@ class OvenViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun connectCloud() {
+        connectJob?.cancel()
+        connectJob = viewModelScope.launch { connectCloudInternal() }
+    }
+
+    private suspend fun connectCloudInternal() {
         val cfg = _uiState.value.mqttConfig
         if (cfg.host.isBlank()) {
             _uiState.update { it.copy(connMessage = "請先在「裝置OTA」填寫雲端 MQTT 伺服器") }
             return
         }
         repo.disconnectWebSocket()
-        viewModelScope.launch {
-            _uiState.update { it.copy(channel = ConnChannel.CLOUD, isConnected = false, connMessage = "[雲端TLS] 連線至 ${cfg.host} ...") }
-            mqttClient.connect(
-                cfg = cfg,
-                onConnected = {
-                    _uiState.update { it.copy(channel = ConnChannel.CLOUD, isConnected = true, connMessage = "[雲端TLS] 跨網即時連線中") }
-                },
-                onStatus = { st -> pushIncomingStatus(st) },
-                onDisconnected = { reason ->
-                    if (_uiState.value.channel == ConnChannel.CLOUD) {
-                        _uiState.update { it.copy(isConnected = false, connMessage = "[雲端TLS] $reason") }
-                    }
+        _uiState.update { it.copy(channel = ConnChannel.CLOUD, isConnected = false, connMessage = "[雲端TLS] 連線至 ${cfg.host} ...") }
+        mqttClient.connect(
+            cfg = cfg,
+            onConnected = {
+                _uiState.update { it.copy(channel = ConnChannel.CLOUD, isConnected = true, connMessage = "[雲端TLS] 跨網即時連線中") }
+            },
+            onStatus = { st -> pushIncomingStatus(st) },
+            onDisconnected = { reason ->
+                if (_uiState.value.channel == ConnChannel.CLOUD) {
+                    _uiState.update { it.copy(isConnected = false, connMessage = "[雲端TLS] $reason") }
                 }
-            )
-        }
+            }
+        )
     }
 
     private fun pushIncomingStatus(st: OvenStatus) {
@@ -275,6 +326,11 @@ class OvenViewModel(application: Application) : AndroidViewModel(application) {
 
     override fun onCleared() {
         super.onCleared()
+        try {
+            connMgr.unregisterNetworkCallback(networkCallback)
+        } catch (_: Exception) {
+        }
+        connectJob?.cancel()
         repo.disconnectWebSocket()
         mqttClient.disconnect()
     }

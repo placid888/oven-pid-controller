@@ -35,6 +35,12 @@ class OvenRepository {
         .pingInterval(15, TimeUnit.SECONDS)
         .build()
 
+    /* 快速探測專用短逾時 Client（1.2 秒判斷是否在自家區網，避免在外面 Wi-Fi 久等） */
+    private val fastProbeClient: OkHttpClient = OkHttpClient.Builder()
+        .connectTimeout(1200, TimeUnit.MILLISECONDS)
+        .readTimeout(1200, TimeUnit.MILLISECONDS)
+        .build()
+
     private val jsonMedia = "application/json; charset=utf-8".toMediaType()
     private val binMedia = "application/octet-stream".toMediaType()
 
@@ -121,10 +127,11 @@ class OvenRepository {
         activeWs = null
     }
 
-    suspend fun fetchStatus(ip: String): Result<OvenStatus> = withContext(Dispatchers.IO) {
+    suspend fun fetchStatus(ip: String, fastProbe: Boolean = false): Result<OvenStatus> = withContext(Dispatchers.IO) {
         try {
             val req = Request.Builder().url("http://$ip/api/status").get().build()
-            client.newCall(req).execute().use { resp ->
+            val c = if (fastProbe) fastProbeClient else client
+            c.newCall(req).execute().use { resp ->
                 if (!resp.isSuccessful) return@withContext Result.failure(Exception("HTTP ${resp.code}"))
                 val body = resp.body?.string() ?: return@withContext Result.failure(Exception("Empty body"))
                 Result.success(OvenStatus.fromJson(body))

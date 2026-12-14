@@ -69,8 +69,21 @@ fun OvenAppScreen(vm: OvenViewModel) {
                     }
                 },
                 actions = {
-                    IconButton(onClick = { vm.discoverAndConnect() }, enabled = !state.isScanning) {
-                        Icon(Icons.Default.Refresh, contentDescription = "重新搜尋", tint = Cyan)
+                    Button(
+                        onClick = { vm.smartConnect() },
+                        enabled = !state.isScanning,
+                        colors = ButtonDefaults.buttonColors(
+                            containerColor = if (state.isConnected) Color(0xFF145A32) else Cyan,
+                            contentColor = if (state.isConnected) Color.White else Color.Black
+                        ),
+                        contentPadding = PaddingValues(horizontal = 12.dp, vertical = 4.dp),
+                        modifier = Modifier.padding(end = 8.dp).height(34.dp)
+                    ) {
+                        Text(
+                            text = if (state.isScanning) "連線中" else "連線",
+                            fontSize = 13.sp,
+                            fontWeight = FontWeight.Bold
+                        )
                     }
                 },
                 colors = TopAppBarDefaults.topAppBarColors(containerColor = PanelBg)
@@ -518,19 +531,27 @@ private fun DeviceOtaTab(
             modifier = Modifier.fillMaxWidth()
         )
 
+        Button(
+            onClick = { vm.smartConnect() },
+            enabled = !state.isScanning,
+            colors = ButtonDefaults.buttonColors(containerColor = Cyan, contentColor = Color.Black),
+            modifier = Modifier.fillMaxWidth().height(44.dp)
+        ) {
+            Text("一鍵智慧連線（有區網走 Wi-Fi，無則秒切雲端）", fontWeight = FontWeight.Bold)
+        }
+
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            Button(
+            OutlinedButton(
                 onClick = { vm.connectToCurrentIp() },
                 modifier = Modifier.weight(1f)
             ) {
-                Text("手動連線")
+                Text("強制連區網 IP", color = TextMain)
             }
             OutlinedButton(
-                onClick = { vm.discoverAndConnect() },
-                enabled = !state.isScanning,
+                onClick = { vm.connectCloud() },
                 modifier = Modifier.weight(1f)
             ) {
-                Text("區網自動搜尋", color = Cyan)
+                Text("強制連雲端", color = Green)
             }
         }
 
