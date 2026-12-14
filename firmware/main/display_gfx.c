@@ -10,6 +10,7 @@
 #include <stdlib.h>
 #include "freertos/FreeRTOS.h"
 #include "freertos/task.h"
+#include "freertos/semphr.h"
 #include "esp_log.h"
 #include "esp_heap_caps.h"
 #include "driver/spi_master.h"
@@ -27,7 +28,33 @@ static const char *TAG = "DISPLAY_GFX";
 
 static esp_lcd_panel_handle_t s_panel = NULL;
 static uint16_t *s_dma_buf = NULL;
+static SemaphoreHandle_t s_dma_done_sem = NULL;
 static uint8_t s_backlight_pct = 0;
+
+/**
+ * @brief SPI LCD DMA 傳送完成回呼，確保不會在傳送中途覆寫共享緩衝區
+ */
+static bool IRAM_ATTR lcd_on_color_trans_done(esp_lcd_panel_io_handle_t panel_io,
+                                              esp_lcd_panel_io_event_data_t *edata,
+                                              void *user_ctx)
+{
+    (void)panel_io;
+    (void)edata;
+    (void)user_ctx;
+    BaseType_t high_task_awoken = pdFALSE;
+    if (s_dma_done_sem != NULL) {
+        xSemaphoreGiveFromISR(s_dma_done_sem, &high_task_awoken);
+    }
+    return (high_task_awoken == pdTRUE);
+}
+
+static void lcd_draw_sync(int x0, int y0, int x1, int y1, const void *color_data)
+{
+    esp_lcd_panel_draw_bitmap(s_panel, x0, y0, x1, y1, color_data);
+    if (s_dma_done_sem != NULL) {
+        xSemaphoreTake(s_dma_done_sem, pdMS_TO_TICKS(100));
+    }
+}
 
 /* 預分配 320x20 像素的 DMA 繪圖緩衝（約 12.8 KB），避免頻繁 malloc/free */
 #define DMA_BUF_LINES   20
@@ -116,7 +143,12 @@ esp_err_t gfx_init(void)
         return ret;
     }
 
-    /* 2. 配置共享 DMA 繪圖緩衝 */
+    /* 2. 配置共享 DMA 繪圖緩衝與傳送完成同步訊號量 */
+    s_dma_done_sem = xSemaphoreCreateBinary();
+    if (s_dma_done_sem == NULL) {
+        ESP_LOGE(TAG, "無法建立 LCD DMA 同步訊號量");
+        return ESP_ERR_NO_MEM;
+    }
     s_dma_buf = heap_caps_malloc(DMA_BUF_PIXELS * sizeof(uint16_t), MALLOC_CAP_DMA);
     if (s_dma_buf == NULL) {
         ESP_LOGE(TAG, "無法配置 LCD DMA 緩衝區");
@@ -147,6 +179,7 @@ esp_err_t gfx_init(void)
         .lcd_param_bits = 8,
         .spi_mode = 0,
         .trans_queue_depth = 10,
+        .on_color_trans_done = lcd_on_color_trans_done,
     };
     ret = esp_lcd_new_panel_io_spi((esp_lcd_spi_bus_handle_t)BOARD_TFT_SPI_HOST, &io_cfg, &io_handle);
     if (ret != ESP_OK) {
@@ -176,9 +209,9 @@ esp_err_t gfx_init(void)
     ESP_ERROR_CHECK(esp_lcd_panel_invert_color(s_panel, false));
 #endif
 
-    /* 設定橫向 320x240（USB 接口於右側，對應使用者實拍方向） */
+    /* 設定橫向 320x240（USB 接口於右側，對應使用者實拍方向，正向無鏡像） */
     ESP_ERROR_CHECK(esp_lcd_panel_swap_xy(s_panel, true));
-    ESP_ERROR_CHECK(esp_lcd_panel_mirror(s_panel, false, true));
+    ESP_ERROR_CHECK(esp_lcd_panel_mirror(s_panel, true, true));
 
     ESP_ERROR_CHECK(esp_lcd_panel_disp_on_off(s_panel, true));
     gfx_fill_screen(COLOR_BG_DARK);
@@ -252,7 +285,7 @@ void gfx_fill_rect(int x, int y, int w, int h, uint16_t color)
 
     for (int cy = y0; cy < y1; cy += max_lines) {
         int cy_end = (cy + max_lines < y1) ? (cy + max_lines) : y1;
-        esp_lcd_panel_draw_bitmap(s_panel, x0, cy, x1, cy_end, s_dma_buf);
+        lcd_draw_sync(x0, cy, x1, cy_end, s_dma_buf);
     }
 }
 
@@ -316,7 +349,7 @@ void gfx_draw_char(int x, int y, char c, uint16_t fg, uint16_t bg, uint8_t scale
             }
         }
     }
-    esp_lcd_panel_draw_bitmap(s_panel, x, y, x + cw, y + ch, s_dma_buf);
+    lcd_draw_sync(x, y, x + cw, y + ch, s_dma_buf);
 }
 
 void gfx_draw_string(int x, int y, const char *str, uint16_t fg, uint16_t bg, uint8_t scale)

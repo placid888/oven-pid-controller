@@ -24,7 +24,7 @@ static const char *TAG = "TOUCH_XPT2046";
 
 #define TOUCH_NVS_NS        "touch_cal"
 #define TOUCH_NVS_KEY       "cal_v1"
-#define TOUCH_CAL_MAGIC     0x5443414CU /* "TCAL" */
+#define TOUCH_CAL_MAGIC     0x5443414DU /* "TCAM" - 翻正橫向後重新校正 */
 
 /* 3 點校正目標座標（橫向 320x240） */
 #define CAL_X1              35
