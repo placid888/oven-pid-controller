@@ -77,12 +77,14 @@ oven-pid-controller/
   - [x] **階段 2B**：雙核心溫控架構（Core 1 高優先權 + TWDT）、雙迴路獨立 PID（含優格防過衝＋燈泡輔助）、虛擬烤箱熱力學模擬、安全保護鎖定與雙軌預約定時
   - [x] **階段 2C**：全繁體中文 2.8 吋觸控 UI（16×16 繁中字庫、主控頁、輔助預約頁、系統設定頁、全紅故障警報頁）
   - [x] **階段 2D**：ESP32 觸控 Wi-Fi 掃描＋英文/數字/符號小鍵盤配網（NVS 儲存＋`OvenPID-Setup` 備援熱點）、SNTP 台灣校時、UDP 區網探索、Port 80 HTTP REST API + WebSocket 推播 + 手機 Wi-Fi OTA 無線更新（詳見 `docs/API_SPEC.md`）
-- [ ] **階段 3：Kotlin Android App 開發與實機對接**（即時溫度曲線、遠端調溫、燈/風扇控制、預約定時、OTA 韌體推送）
+- [x] **階段 3：Kotlin Android App 開發與編譯完成**（Jetpack Compose Material 3 科技暗色介面、UDP 區網自動探索、WebSocket 即時雙曲線、遠端調溫與燈/風扇控制、智慧雙軌預約定時、手機一鍵推播 OTA `.bin` 更新與自訂開機動畫上傳）
 - [ ] **階段 4：外接硬體到貨實裝與安全驗收**（切換真實硬體模式、MAX31855/PCF8574T/SSR/30A 繼電器實測、接上喇叭）
 
 ---
 
-## 建置與燒錄方式（ESP-IDF v5.5）
+## 建置與燒錄方式
+
+### 1. ESP32 韌體（ESP-IDF v5.5）
 
 ```powershell
 # 1. 載入 ESP-IDF 環境
@@ -94,5 +96,14 @@ idf.py set-target esp32
 idf.py build
 
 # 3. 燒錄並開啟序列埠監視器（請替換為實際 COM 埠）
-idf.py -p COM3 flash monitor
+idf.py -p COM4 flash monitor
+```
+
+### 2. Kotlin Android App（JDK 17 + Gradle 8.7）
+
+```powershell
+$env:JAVA_HOME = "C:\Users\WU\.jdks\ms-17.0.20.1"
+cd android-app
+.\gradlew.bat assembleDebug
+# 產出 APK：android-app\app\build\outputs\apk\debug\app-debug.apk
 ```
