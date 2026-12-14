@@ -43,7 +43,7 @@ esp_err_t app_state_init(void)
     s_state.bot_temp = 26.0f;
     s_state.top_target = 42.0f;
     s_state.bot_target = 42.0f;
-    s_state.yogurt_bulb_assist = true;  /* 預設啟用優格燈泡輔助保溫 */
+    s_state.yogurt_bulb_assist = false; /* 預設關閉：優格模式預設完全由發熱管低溫防過衝 PID 控溫 */
 
     return ESP_OK;
 }
