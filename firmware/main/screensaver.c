@@ -10,12 +10,14 @@
 
 #include <stdio.h>
 #include <time.h>
+#include <sys/stat.h>
 #include "esp_timer.h"
 
 #define SCREENSAVER_DIM_BRIGHTNESS  18      /* 休眠時背光降至 18%，夜間不刺眼 */
-#define SCREENSAVER_CARD_W          204
-#define SCREENSAVER_CARD_H          92
+#define SCREENSAVER_CARD_W          276
+#define SCREENSAVER_CARD_H          100
 #define SCREENSAVER_MOVE_PERIOD_US  (3500000LL) /* 每 3.5 秒換一次位置防止烙印 */
+#define RECIPE_IMG_PATH             "/storage/recipe_img.bin"
 
 static uint32_t s_timeout_sec = 45;
 static bool s_active = false;
@@ -25,11 +27,11 @@ static int s_pos_idx = 0;
 
 /* 預先設計 5 組安全漂移座標，確保卡片完整落在 320x240 畫面內 */
 static const int s_positions[5][2] = {
-    { 58,  74},
-    { 18,  26},
-    { 98,  26},
-    { 98, 122},
-    { 18, 122},
+    { 22,  70},
+    { 10,  22},
+    { 34,  22},
+    { 34, 118},
+    { 10, 118},
 };
 
 static void draw_screensaver_card(float top_temp, float bot_temp, const char *mode_text)
@@ -41,6 +43,15 @@ static void draw_screensaver_card(float top_temp, float bot_temp, const char *mo
 
     gfx_fill_rect(x, y, SCREENSAVER_CARD_W, SCREENSAVER_CARD_H, COLOR_BG_DARK);
     gfx_draw_rect(x, y, SCREENSAVER_CARD_W, SCREENSAVER_CARD_H, COLOR_CYAN_DIM);
+
+    struct stat st_img;
+    bool has_img = (stat(RECIPE_IMG_PATH, &st_img) == 0 && st_img.st_size == (80 * 80 * 2));
+    int text_x = x + 12;
+    if (has_img) {
+        gfx_draw_rgb565_file(x + 10, y + 10, 80, 80, RECIPE_IMG_PATH);
+        gfx_draw_rect(x + 9, y + 9, 82, 82, COLOR_AMBER);
+        text_x = x + 100;
+    }
 
     /* 若已 SNTP 台灣校時則顯示真實 24 小時制時鐘，否則顯示開機運行時間 */
     int hh = 0, mm = 0, ss = 0;
@@ -61,16 +72,16 @@ static void draw_screensaver_card(float top_temp, float bot_temp, const char *mo
 
     char time_buf[24];
     snprintf(time_buf, sizeof(time_buf), "%02d:%02d:%02d", hh, mm, ss);
-    gfx_draw_string(x + 28, y + 10, time_buf, COLOR_CYAN, COLOR_BG_DARK, 3);
+    gfx_draw_string(text_x, y + 12, time_buf, COLOR_CYAN, COLOR_BG_DARK, has_img ? 2 : 3);
 
     char temp_buf[36];
-    snprintf(temp_buf, sizeof(temp_buf), "上火%4.1fC 下火%4.1fC", top_temp, bot_temp);
-    gfx_draw_utf8(x + 8, y + 46, temp_buf, COLOR_AMBER, COLOR_BG_DARK);
+    snprintf(temp_buf, sizeof(temp_buf), "上%4.1f 下%4.1fC", top_temp, bot_temp);
+    gfx_draw_utf8(text_x, y + 46, temp_buf, COLOR_AMBER, COLOR_BG_DARK);
 
     char status_buf[40];
-    snprintf(status_buf, sizeof(status_buf), "%s  [輕觸喚醒]",
+    snprintf(status_buf, sizeof(status_buf), "%s [輕觸喚醒]",
              mode_text ? mode_text : "待機");
-    gfx_draw_utf8(x + 12, y + 68, status_buf, COLOR_GRAY, COLOR_BG_DARK);
+    gfx_draw_utf8(text_x, y + 72, status_buf, COLOR_GRAY, COLOR_BG_DARK);
 }
 
 void screensaver_init(uint32_t timeout_sec)

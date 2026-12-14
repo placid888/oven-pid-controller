@@ -28,7 +28,8 @@ data class OvenStatus(
     val schedRunSec: Long = 0,
     val net: String = "",
     val timeSynced: Boolean = false,
-    val fwVersion: String = "-"
+    val fwVersion: String = "-",
+    val recipeName: String = ""
 ) {
     companion object {
         fun fromJson(jsonStr: String): OvenStatus {
@@ -50,13 +51,14 @@ data class OvenStatus(
                 relayMain = o.optBoolean("relay_main", false),
                 relayLight = o.optBoolean("relay_light", false),
                 relayFan = o.optBoolean("relay_fan", false),
-                yogurtBulbAssist = o.optBoolean("yogurt_bulb_assist", true),
+                yogurtBulbAssist = o.optBoolean("yogurt_bulb_assist", false),
                 schedState = o.optInt("sched_state", 0),
                 schedDelaySec = o.optLong("sched_delay_sec", 0),
                 schedRunSec = o.optLong("sched_run_sec", 0),
                 net = o.optString("net", ""),
                 timeSynced = o.optBoolean("time_synced", false),
-                fwVersion = o.optString("fw_version", "-")
+                fwVersion = o.optString("fw_version", "-"),
+                recipeName = o.optString("recipe_name", "")
             )
         }
     }

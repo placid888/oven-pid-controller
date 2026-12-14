@@ -37,6 +37,8 @@ static const char *TAG = "NET_SERVER";
 #define SOFTAP_SSID         "OvenPID-Setup"
 #define UDP_DISCOVER_PORT   4210
 #define MAX_WS_CLIENTS      4
+#define RECIPE_IMG_PATH     "/storage/recipe_img.bin"
+#define RECIPE_IMG_BYTES    (80 * 80 * 2)
 
 static httpd_handle_t s_httpd = NULL;
 static char s_ip_str[32] = "AP:192.168.4.1";
@@ -115,6 +117,7 @@ static char *build_status_json(void)
     cJSON_AddNumberToObject(root, "sched_state", (int)st.sched.state);
     cJSON_AddNumberToObject(root, "sched_delay_sec", (double)st.sched.delay_remain_sec);
     cJSON_AddNumberToObject(root, "sched_run_sec", (double)st.sched.run_remain_sec);
+    cJSON_AddStringToObject(root, "recipe_name", st.recipe_name);
 
     cJSON_AddStringToObject(root, "net", s_ip_str);
     cJSON_AddBoolToObject(root, "time_synced", net_server_is_time_synced());
@@ -239,6 +242,29 @@ static esp_err_t handle_control(httpd_req_t *req)
     }
     if (cJSON_IsTrue(cJSON_GetObjectItem(root, "clear_fault"))) {
         oven_cmd_t c = { .type = CMD_CLEAR_FAULT };
+        app_state_send_cmd(&c);
+    }
+
+    /* 一鍵套用食譜指令 */
+    cJSON *j_rec = cJSON_GetObjectItem(root, "recipe");
+    if (cJSON_IsObject(j_rec)) {
+        oven_cmd_t c = { .type = CMD_APPLY_RECIPE, .mode_val = OVEN_MODE_BAKE };
+        cJSON *rm = cJSON_GetObjectItem(j_rec, "mode");
+        if (cJSON_IsString(rm) && strcmp(rm->valuestring, "yogurt") == 0) {
+            c.mode_val = OVEN_MODE_YOGURT;
+        }
+        cJSON *rn = cJSON_GetObjectItem(j_rec, "name");
+        if (cJSON_IsString(rn)) {
+            snprintf(c.text, sizeof(c.text), "%s", rn->valuestring);
+        }
+        cJSON *rt = cJSON_GetObjectItem(j_rec, "top_target");
+        cJSON *rb = cJSON_GetObjectItem(j_rec, "bot_target");
+        cJSON *rr = cJSON_GetObjectItem(j_rec, "run_sec");
+        cJSON *rf = cJSON_GetObjectItem(j_rec, "fan");
+        c.float_val = cJSON_IsNumber(rt) ? (float)rt->valuedouble : 180.0f;
+        c.float_val2 = cJSON_IsNumber(rb) ? (float)rb->valuedouble : 180.0f;
+        c.run_sec = cJSON_IsNumber(rr) ? (uint32_t)rr->valuedouble : 0;
+        c.bool_val = cJSON_IsTrue(rf);
         app_state_send_cmd(&c);
     }
 
@@ -463,6 +489,50 @@ static esp_err_t handle_boot_anim_upload(httpd_req_t *req)
     return httpd_resp_sendstr(req, "{\"ok\":true,\"path\":\"/storage/boot_anim.bin\"}");
 }
 
+/**
+ * @brief 接收手機 App 傳送的 80x80 大端序 RGB565 食譜圖片並存至 SPIFFS
+ */
+static esp_err_t handle_recipe_img_upload(httpd_req_t *req)
+{
+    if (req->content_len != RECIPE_IMG_BYTES) {
+        return httpd_resp_send_err(req, HTTPD_400_BAD_REQUEST, "Expect 12800 bytes (80x80 RGB565)");
+    }
+
+    FILE *fp = fopen(RECIPE_IMG_PATH, "wb");
+    if (fp == NULL) {
+        return httpd_resp_send_err(req, HTTPD_500_INTERNAL_SERVER_ERROR, "Storage unavailable");
+    }
+
+    char *buf = malloc(2048);
+    if (buf == NULL) {
+        fclose(fp);
+        return httpd_resp_send_err(req, HTTPD_500_INTERNAL_SERVER_ERROR, "OOM");
+    }
+
+    int remaining = req->content_len;
+    while (remaining > 0) {
+        int to_read = (remaining > 2048) ? 2048 : remaining;
+        int n = httpd_req_recv(req, buf, to_read);
+        if (n <= 0) {
+            if (n == HTTPD_SOCK_ERR_TIMEOUT) continue;
+            free(buf);
+            fclose(fp);
+            return httpd_resp_send_err(req, HTTPD_500_INTERNAL_SERVER_ERROR, "Upload failed");
+        }
+        fwrite(buf, 1, (size_t)n, fp);
+        remaining -= n;
+    }
+
+    free(buf);
+    fclose(fp);
+
+    oven_cmd_t c = { .type = CMD_RECIPE_IMG_UPDATED };
+    app_state_send_cmd(&c);
+    ESP_LOGI(TAG, "已接收並更新 80x80 食譜圖片至 SPIFFS");
+    httpd_resp_set_type(req, "application/json");
+    return httpd_resp_sendstr(req, "{\"ok\":true}");
+}
+
 /* ==================== WebSocket 即時推播 ==================== */
 static void register_ws_client(int fd)
 {
@@ -651,9 +721,10 @@ static esp_err_t start_http_server(void)
         { .uri = "/api/schedule",  .method = HTTP_POST, .handler = handle_schedule },
         { .uri = "/api/wifi",      .method = HTTP_POST, .handler = handle_wifi_save },
         { .uri = "/api/mqtt",      .method = HTTP_POST, .handler = handle_mqtt_save },
-        { .uri = "/api/ota",       .method = HTTP_POST, .handler = handle_ota_upload },
-        { .uri = "/api/boot-anim", .method = HTTP_POST, .handler = handle_boot_anim_upload },
-        { .uri = "/ws",            .method = HTTP_GET,  .handler = handle_ws, .is_websocket = true },
+        { .uri = "/api/ota",        .method = HTTP_POST, .handler = handle_ota_upload },
+        { .uri = "/api/boot-anim",  .method = HTTP_POST, .handler = handle_boot_anim_upload },
+        { .uri = "/api/recipe-img", .method = HTTP_POST, .handler = handle_recipe_img_upload },
+        { .uri = "/ws",             .method = HTTP_GET,  .handler = handle_ws, .is_websocket = true },
     };
     for (size_t i = 0; i < sizeof(uris) / sizeof(uris[0]); i++) {
         httpd_register_uri_handler(s_httpd, &uris[i]);

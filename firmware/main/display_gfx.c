@@ -9,6 +9,7 @@
 
 #include <string.h>
 #include <stdlib.h>
+#include <stdio.h>
 #include "freertos/FreeRTOS.h"
 #include "freertos/task.h"
 #include "freertos/semphr.h"
@@ -533,4 +534,39 @@ void gfx_draw_button_utf8(int x, int y, int w, int h, const char *label,
         int ty = y + (h - 16) / 2;
         gfx_draw_utf8(tx, ty, label, text_color, bg);
     }
+}
+
+bool gfx_draw_rgb565_file(int x, int y, int w, int h, const char *path)
+{
+    if (s_panel == NULL || s_dma_buf == NULL || path == NULL || w <= 0 || h <= 0) {
+        return false;
+    }
+    if (x < 0 || y < 0 || x + w > GFX_WIDTH || y + h > GFX_HEIGHT) {
+        return false;
+    }
+
+    FILE *fp = fopen(path, "rb");
+    if (fp == NULL) {
+        return false;
+    }
+
+    int max_lines = DMA_BUF_PIXELS / w;
+    if (max_lines < 1) {
+        fclose(fp);
+        return false;
+    }
+
+    bool ok = true;
+    for (int row = 0; row < h; row += max_lines) {
+        int chunk = (row + max_lines <= h) ? max_lines : (h - row);
+        size_t need = (size_t)(w * chunk) * sizeof(uint16_t);
+        if (fread(s_dma_buf, 1, need, fp) != need) {
+            ok = false;
+            break;
+        }
+        lcd_draw_sync(x, y + row, x + w, y + row + chunk, s_dma_buf);
+    }
+
+    fclose(fp);
+    return ok;
 }

@@ -3,8 +3,10 @@ package com.ovenpid.app.ui
 import android.net.Uri
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -12,18 +14,23 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Build
 import androidx.compose.material.icons.filled.Home
-import androidx.compose.material.icons.filled.Refresh
+import androidx.compose.material.icons.filled.RestaurantMenu
 import androidx.compose.material.icons.filled.Schedule
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.ovenpid.app.data.MqttConfig
+import com.ovenpid.app.data.OvenRecipe
+import com.ovenpid.app.data.OvenRecipes
 
 private val BgDark = Color(0xFF080D16)
 private val PanelBg = Color(0xFF121C2C)
@@ -95,17 +102,23 @@ fun OvenAppScreen(vm: OvenViewModel) {
                     selected = selectedTab == 0,
                     onClick = { selectedTab = 0 },
                     icon = { Icon(Icons.Default.Home, contentDescription = null) },
-                    label = { Text("即時監控") }
+                    label = { Text("監控") }
                 )
                 NavigationBarItem(
                     selected = selectedTab == 1,
                     onClick = { selectedTab = 1 },
-                    icon = { Icon(Icons.Default.Schedule, contentDescription = null) },
-                    label = { Text("輔助預約") }
+                    icon = { Icon(Icons.Default.RestaurantMenu, contentDescription = null) },
+                    label = { Text("食譜") }
                 )
                 NavigationBarItem(
                     selected = selectedTab == 2,
                     onClick = { selectedTab = 2 },
+                    icon = { Icon(Icons.Default.Schedule, contentDescription = null) },
+                    label = { Text("輔助預約") }
+                )
+                NavigationBarItem(
+                    selected = selectedTab == 3,
+                    onClick = { selectedTab = 3 },
                     icon = { Icon(Icons.Default.Build, contentDescription = null) },
                     label = { Text("裝置OTA") }
                 )
@@ -130,8 +143,9 @@ fun OvenAppScreen(vm: OvenViewModel) {
 
             when (selectedTab) {
                 0 -> MonitorTab(state, vm)
-                1 -> AuxScheduleTab(state, vm)
-                2 -> DeviceOtaTab(
+                1 -> RecipesTab(state, vm, onStarted = { selectedTab = 0 })
+                2 -> AuxScheduleTab(state, vm)
+                3 -> DeviceOtaTab(
                     state = state,
                     vm = vm,
                     onPickOta = { otaPicker.launch(arrayOf("*/*")) },
@@ -202,7 +216,8 @@ private fun MonitorTab(state: OvenUiState, vm: OvenViewModel) {
         verticalAlignment = Alignment.CenterVertically
     ) {
         Text(
-            text = "模式：${st.modeZh}" + if (st.simMode) " [模擬]" else " [實機]",
+            text = (if (st.recipeName.isNotBlank()) "食譜：${st.recipeName}" else "模式：${st.modeZh}") +
+                if (st.simMode) " [模擬]" else " [實機]",
             color = when (st.mode) {
                 "yogurt" -> Green
                 "bake" -> Orange
@@ -353,6 +368,92 @@ private fun ZoneCard(
             }
             OutlinedButton(onClick = onPlus, modifier = Modifier.weight(1f)) {
                 Text("+", color = TextMain, fontSize = 18.sp, fontWeight = FontWeight.Bold)
+            }
+        }
+    }
+}
+
+@Composable
+private fun RecipesTab(state: OvenUiState, vm: OvenViewModel, onStarted: () -> Unit) {
+    var pickedRecipe by remember { mutableStateOf<OvenRecipe?>(null) }
+
+    pickedRecipe?.let { r ->
+        AlertDialog(
+            onDismissRequest = { pickedRecipe = null },
+            title = { Text("啟動食譜：${r.name}", color = Amber, fontWeight = FontWeight.Bold) },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    Text(r.description, color = TextMain, fontSize = 14.sp)
+                    Text(
+                        "上火 ${r.topTemp}°C  /  下火 ${r.botTemp}°C  /  ${r.runMinutes} 分鐘  /  風扇:${if (r.fanOn) "開" else "關"}",
+                        color = Cyan,
+                        fontSize = 13.sp
+                    )
+                    if (state.channel == ConnChannel.LAN) {
+                        Text("將同步傳送食物圖片至 ESP32 螢幕顯示！", color = Green, fontSize = 12.sp)
+                    } else {
+                        Text("目前為雲端跨網模式，請確認烤箱內無易燃物後再啟動。", color = Orange, fontSize = 12.sp)
+                    }
+                }
+            },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        vm.applyRecipe(r)
+                        pickedRecipe = null
+                        onStarted()
+                    },
+                    colors = ButtonDefaults.buttonColors(containerColor = Green, contentColor = Color.Black)
+                ) { Text("一鍵啟動", fontWeight = FontWeight.Bold) }
+            },
+            dismissButton = {
+                OutlinedButton(onClick = { pickedRecipe = null }) { Text("取消") }
+            }
+        )
+    }
+
+    Text("精選智慧食譜（點擊卡片一鍵設定＋傳圖）", color = Cyan, fontWeight = FontWeight.Bold, fontSize = 15.sp)
+
+    // 2 欄美食卡片牆
+    val pairs = OvenRecipes.defaultList.chunked(2)
+    pairs.forEach { rowItems ->
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(10.dp)
+        ) {
+            rowItems.forEach { recipe ->
+                Column(
+                    modifier = Modifier
+                        .weight(1f)
+                        .background(PanelBg, RoundedCornerShape(12.dp))
+                        .border(
+                            1.dp,
+                            if (recipe.mode == "yogurt") Green else PanelBorder,
+                            RoundedCornerShape(12.dp)
+                        )
+                        .clickable { pickedRecipe = recipe }
+                        .padding(10.dp),
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    verticalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    Image(
+                        painter = painterResource(id = recipe.imageRes),
+                        contentDescription = recipe.name,
+                        contentScale = ContentScale.Crop,
+                        modifier = Modifier
+                            .size(96.dp)
+                            .clip(RoundedCornerShape(10.dp))
+                    )
+                    Text(recipe.name, color = TextMain, fontWeight = FontWeight.Bold, fontSize = 15.sp)
+                    Text(
+                        "${recipe.topTemp}/${recipe.botTemp}°C · ${recipe.runMinutes}分",
+                        color = Amber,
+                        fontSize = 12.sp
+                    )
+                }
+            }
+            if (rowItems.size == 1) {
+                Spacer(modifier = Modifier.weight(1f))
             }
         }
     }

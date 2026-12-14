@@ -116,4 +116,9 @@ void gfx_draw_utf8_centered(int y, const char *utf8_str, uint16_t fg, uint16_t b
 void gfx_draw_button_utf8(int x, int y, int w, int h, const char *label,
                           uint16_t bg, uint16_t border, uint16_t text_color);
 
+/**
+ * @brief 從 SPIFFS 檔案串流繪製大端序 RGB565 圖片（例如 80x80 食譜縮圖）
+ */
+bool gfx_draw_rgb565_file(int x, int y, int w, int h, const char *path);
+
 #endif /* DISPLAY_GFX_H */

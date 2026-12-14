@@ -85,6 +85,7 @@ static void apply_mode_switch(oven_mode_t new_mode)
         s_local.top_ssr_on = false;
         s_local.bot_ssr_on = false;
         s_local.relay_main_on = false;
+        s_local.recipe_name[0] = '\0';
         ESP_LOGI(TAG, "切換至待機模式（總控與 SSR 全關）");
     }
 }
@@ -149,6 +150,29 @@ static void process_commands(void)
                 break;
             case CMD_SIM_INJECT_FAULT:
                 oven_hal_sim_inject_fault(cmd.fault_val);
+                break;
+            case CMD_APPLY_RECIPE: {
+                if (s_local.mode == OVEN_MODE_FAULT) break;
+                s_local.top_target = cmd.float_val;
+                s_local.bot_target = cmd.float_val2;
+                s_manual_fan = cmd.bool_val;
+                snprintf(s_local.recipe_name, sizeof(s_local.recipe_name), "%s", cmd.text);
+                s_local.sched.target_mode = (cmd.mode_val == OVEN_MODE_YOGURT) ? OVEN_MODE_YOGURT : OVEN_MODE_BAKE;
+                s_local.sched.delay_remain_sec = 0;
+                s_local.sched.run_remain_sec = cmd.run_sec;
+                s_local.sched.state = (cmd.run_sec > 0) ? SCHED_RUNNING : SCHED_IDLE;
+                apply_mode_switch(s_local.sched.target_mode);
+                /* apply_mode_switch 會保留有效目標，再次確保上下火為食譜設定值 */
+                s_local.top_target = cmd.float_val;
+                s_local.bot_target = cmd.float_val2;
+                audio_sfx_play(SFX_CONFIRM);
+                ESP_LOGI(TAG, "套用食譜 [%s]: 上%.0fC 下%.0fC %lus 風扇=%d",
+                         s_local.recipe_name, s_local.top_target, s_local.bot_target,
+                         (unsigned long)cmd.run_sec, (int)s_manual_fan);
+                break;
+            }
+            case CMD_RECIPE_IMG_UPDATED:
+                s_local.recipe_img_ver++;
                 break;
             default:
                 break;

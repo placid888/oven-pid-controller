@@ -96,10 +96,11 @@ static void draw_home_dynamic(const oven_state_t *st)
     gfx_fill_rect(0, 0, GFX_WIDTH, 28, COLOR_PANEL);
     gfx_draw_hline(0, 28, GFX_WIDTH, COLOR_CYAN_DIM);
 
-    snprintf(buf, sizeof(buf), "%s", oven_mode_to_zh(st->mode));
+    snprintf(buf, sizeof(buf), "%s",
+             (st->recipe_name[0] != '\0') ? st->recipe_name : oven_mode_to_zh(st->mode));
     gfx_draw_utf8(8, 6, buf, mode_color, COLOR_PANEL);
 
-    if (st->sim_mode) {
+    if (st->sim_mode && st->recipe_name[0] == '\0') {
         gfx_draw_utf8(92, 6, "[模擬]", COLOR_AMBER, COLOR_PANEL);
     }
 
@@ -345,9 +346,30 @@ static void ui_loop_task(void *arg)
     render_current_page(&st, true);
 
     int64_t last_refresh_us = esp_timer_get_time();
+    uint32_t last_img_ver = st.recipe_img_ver;
 
     while (1) {
         app_state_get_snapshot(&st);
+
+        /* 手機傳來新的 80x80 食譜圖片時，立即喚醒並彈出 2.5 秒精美食譜圖片預覽卡片 */
+        if (st.recipe_img_ver != last_img_ver) {
+            last_img_ver = st.recipe_img_ver;
+            screensaver_wake();
+            gfx_fill_screen(COLOR_BG_DARK);
+            gfx_draw_rect(14, 14, GFX_WIDTH - 28, GFX_HEIGHT - 28, COLOR_AMBER);
+            gfx_draw_utf8_centered(24, "已接收手機食譜", COLOR_CYAN, COLOR_BG_DARK);
+            gfx_draw_rgb565_file(120, 52, 80, 80, "/storage/recipe_img.bin");
+            gfx_draw_rect(119, 51, 82, 82, COLOR_CYAN);
+            if (st.recipe_name[0] != '\0') {
+                gfx_draw_utf8_centered(146, st.recipe_name, COLOR_AMBER, COLOR_BG_DARK);
+            }
+            char info[44];
+            snprintf(info, sizeof(info), "上火%.0fC  下火%.0fC", st.top_target, st.bot_target);
+            gfx_draw_utf8_centered(176, info, COLOR_WHITE, COLOR_BG_DARK);
+            audio_sfx_play(SFX_CONFIRM);
+            vTaskDelay(pdMS_TO_TICKS(2500));
+            render_current_page(&st, true);
+        }
 
         /* 發生安全故障時強制喚醒螢幕並跳紅頁警報 */
         if (st.mode == OVEN_MODE_FAULT && screensaver_is_active()) {

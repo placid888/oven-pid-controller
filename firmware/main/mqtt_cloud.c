@@ -107,6 +107,29 @@ static void handle_cloud_cmd_json(const char *data, int data_len)
         app_state_send_cmd(&c);
     }
 
+    /* 支援雲端一鍵套用食譜 */
+    cJSON *j_rec = cJSON_GetObjectItem(root, "recipe");
+    if (cJSON_IsObject(j_rec)) {
+        oven_cmd_t c = { .type = CMD_APPLY_RECIPE, .mode_val = OVEN_MODE_BAKE };
+        cJSON *rm = cJSON_GetObjectItem(j_rec, "mode");
+        if (cJSON_IsString(rm) && strcmp(rm->valuestring, "yogurt") == 0) {
+            c.mode_val = OVEN_MODE_YOGURT;
+        }
+        cJSON *rn = cJSON_GetObjectItem(j_rec, "name");
+        if (cJSON_IsString(rn)) {
+            snprintf(c.text, sizeof(c.text), "%s", rn->valuestring);
+        }
+        cJSON *rt = cJSON_GetObjectItem(j_rec, "top_target");
+        cJSON *rb = cJSON_GetObjectItem(j_rec, "bot_target");
+        cJSON *rr = cJSON_GetObjectItem(j_rec, "run_sec");
+        cJSON *rf = cJSON_GetObjectItem(j_rec, "fan");
+        c.float_val = cJSON_IsNumber(rt) ? (float)rt->valuedouble : 180.0f;
+        c.float_val2 = cJSON_IsNumber(rb) ? (float)rb->valuedouble : 180.0f;
+        c.run_sec = cJSON_IsNumber(rr) ? (uint32_t)rr->valuedouble : 0;
+        c.bool_val = cJSON_IsTrue(rf);
+        app_state_send_cmd(&c);
+    }
+
     /* 支援雲端預約設定與取消 */
     cJSON *j_sched = cJSON_GetObjectItem(root, "schedule");
     if (cJSON_IsObject(j_sched)) {
@@ -197,6 +220,7 @@ static void mqtt_publish_task(void *arg)
         cJSON_AddNumberToObject(root, "sched_state", (int)st.sched.state);
         cJSON_AddNumberToObject(root, "sched_delay_sec", (double)st.sched.delay_remain_sec);
         cJSON_AddNumberToObject(root, "sched_run_sec", (double)st.sched.run_remain_sec);
+        cJSON_AddStringToObject(root, "recipe_name", st.recipe_name);
 
         const esp_app_desc_t *desc = esp_app_get_description();
         cJSON_AddStringToObject(root, "fw_version", desc ? desc->version : "unknown");

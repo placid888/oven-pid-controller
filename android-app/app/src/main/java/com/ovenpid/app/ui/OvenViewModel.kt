@@ -10,6 +10,7 @@ import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import com.ovenpid.app.data.MqttCloudClient
 import com.ovenpid.app.data.MqttConfig
+import com.ovenpid.app.data.OvenRecipe
 import com.ovenpid.app.data.OvenRepository
 import com.ovenpid.app.data.OvenStatus
 import kotlinx.coroutines.Job
@@ -257,6 +258,30 @@ class OvenViewModel(application: Application) : AndroidViewModel(application) {
     fun toggleFan() = sendControlJson(JSONObject().put("toggle_fan", true))
     fun toggleBulbAssist() = sendControlJson(JSONObject().put("toggle_bulb_assist", true))
     fun clearFault() = sendControlJson(JSONObject().put("clear_fault", true))
+
+    /**
+     * 一鍵套用食譜：送出溫度/時間/風扇參數，並在區網下同步將 80x80 彩色插畫傳給 ESP32 顯示
+     */
+    fun applyRecipe(recipe: OvenRecipe) {
+        val recObj = JSONObject()
+            .put("name", recipe.name)
+            .put("mode", recipe.mode)
+            .put("top_target", recipe.topTemp)
+            .put("bot_target", recipe.botTemp)
+            .put("run_sec", recipe.runMinutes * 60)
+            .put("fan", recipe.fanOn)
+
+        val payload = JSONObject().put("recipe", recObj)
+        viewModelScope.launch {
+            if (_uiState.value.channel == ConnChannel.CLOUD) {
+                mqttClient.publishCommand(payload.toString())
+            } else {
+                val ip = _uiState.value.ip.trim()
+                repo.sendControl(ip, payload)
+                repo.uploadRecipeImage(ip, getApplication<Application>().resources, recipe.imageRes)
+            }
+        }
+    }
 
     private fun sendControlJson(obj: JSONObject) {
         viewModelScope.launch {

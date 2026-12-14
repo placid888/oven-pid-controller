@@ -68,6 +68,10 @@ typedef struct {
     /* 預約定時狀態 */
     oven_schedule_t sched;
 
+    /* 目前執行中的食譜名稱與縮圖版本號（手機傳圖時遞增以通知 UI 重繪） */
+    char recipe_name[32];
+    uint32_t recipe_img_ver;
+
     /* 歷史溫度曲線環形緩衝 */
     float history_top[OVEN_HISTORY_LEN];
     float history_bot[OVEN_HISTORY_LEN];
@@ -86,6 +90,8 @@ typedef enum {
     CMD_CANCEL_SCHEDULE,
     CMD_CLEAR_FAULT,
     CMD_SIM_INJECT_FAULT,           /* 模擬模式專用：注入測試故障驗證保護邏輯 */
+    CMD_APPLY_RECIPE,               /* 一鍵套用食譜（模式、上下火、時間、風扇、名稱） */
+    CMD_RECIPE_IMG_UPDATED,         /* 通知 UI 已有新版 80x80 食譜圖片存入 SPIFFS */
 } oven_cmd_type_t;
 
 typedef struct {
@@ -93,8 +99,11 @@ typedef struct {
     oven_mode_t mode_val;
     oven_fault_t fault_val;
     float float_val;
+    float float_val2;               /* 食譜套用時代表下火目標溫度 */
+    bool bool_val;                  /* 食譜套用時代表循環風扇開關 */
     uint32_t delay_sec;
     uint32_t run_sec;
+    char text[32];                  /* 食譜名稱 */
 } oven_cmd_t;
 
 /**

@@ -1,6 +1,9 @@
 package com.ovenpid.app.data
 
 import android.content.ContentResolver
+import android.content.res.Resources
+import android.graphics.Bitmap
+import android.graphics.BitmapFactory
 import android.net.Uri
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
@@ -220,6 +223,45 @@ class OvenRepository {
             Result.failure(e)
         }
     }
+
+    /**
+     * 將食譜 Drawable 插畫縮放並轉為 80x80 大端序 RGB565（12.8 KB），傳送至 ESP32 顯示
+     */
+    suspend fun uploadRecipeImage(ip: String, resources: Resources, drawableResId: Int): Result<Unit> =
+        withContext(Dispatchers.IO) {
+            try {
+                val src = BitmapFactory.decodeResource(resources, drawableResId)
+                    ?: return@withContext Result.failure(Exception("無法載入食譜圖片"))
+                val scaled = Bitmap.createScaledBitmap(src, 80, 80, true)
+                val pixels = IntArray(80 * 80)
+                scaled.getPixels(pixels, 0, 80, 0, 0, 80, 80)
+
+                val out = ByteArray(80 * 80 * 2)
+                for (i in pixels.indices) {
+                    val c = pixels[i]
+                    val r = (c shr 16) and 0xFF
+                    val g = (c shr 8) and 0xFF
+                    val b = c and 0xFF
+                    val rgb565 = ((r and 0xF8) shl 8) or ((g and 0xFC) shl 3) or (b shr 3)
+                    /* ESP32 SPI LCD 需要大端序（High byte first） */
+                    out[i * 2] = ((rgb565 shr 8) and 0xFF).toByte()
+                    out[i * 2 + 1] = (rgb565 and 0xFF).toByte()
+                }
+                if (scaled != src) scaled.recycle()
+                src.recycle()
+
+                val req = Request.Builder()
+                    .url("http://$ip/api/recipe-img")
+                    .post(out.toRequestBody(binMedia))
+                    .build()
+                client.newCall(req).execute().use { resp ->
+                    if (resp.isSuccessful) Result.success(Unit)
+                    else Result.failure(Exception("HTTP ${resp.code}"))
+                }
+            } catch (e: Exception) {
+                Result.failure(e)
+            }
+        }
 
     /**
      * 串流上傳 .bin 檔案至 ESP32（支援 /api/ota 韌體更新與 /api/boot-anim 自訂開機動畫）
