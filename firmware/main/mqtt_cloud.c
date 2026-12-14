@@ -32,6 +32,12 @@ static char s_pass[64] = {0};
 static char s_dev_id[32] = "oven01";
 static char s_topic_status[64] = {0};
 static char s_topic_cmd[64] = {0};
+static char s_topic_img[64] = {0};
+static FILE *s_img_fp = NULL;
+static bool s_receiving_img = false;
+
+#define RECIPE_IMG_PATH     "/storage/recipe_img.bin"
+#define RECIPE_IMG_BYTES    (80 * 80 * 2)
 
 static void load_mqtt_nvs(void)
 {
@@ -162,16 +168,39 @@ static void mqtt_event_handler(void *handler_args, esp_event_base_t base, int32_
     switch ((esp_mqtt_event_id_t)event_id) {
         case MQTT_EVENT_CONNECTED:
             s_connected = true;
-            ESP_LOGI(TAG, "雲端 MQTT TLS 連線成功！訂閱 %s", s_topic_cmd);
+            ESP_LOGI(TAG, "雲端 MQTT TLS 連線成功！訂閱 %s 與 %s", s_topic_cmd, s_topic_img);
             esp_mqtt_client_subscribe(s_client, s_topic_cmd, 1);
+            esp_mqtt_client_subscribe(s_client, s_topic_img, 0);
             break;
         case MQTT_EVENT_DISCONNECTED:
             s_connected = false;
+            if (s_img_fp != NULL) { fclose(s_img_fp); s_img_fp = NULL; }
+            s_receiving_img = false;
             ESP_LOGW(TAG, "雲端 MQTT 連線中斷，等待自動重連");
             break;
         case MQTT_EVENT_DATA:
-            if (ev->topic_len > 0 && strncmp(ev->topic, s_topic_cmd, (size_t)ev->topic_len) == 0) {
-                handle_cloud_cmd_json(ev->data, ev->data_len);
+            /* 首個分片帶 topic，後續分片 topic_len==0，需靠狀態旗標續寫 */
+            if (ev->topic_len > 0) {
+                s_receiving_img = (strncmp(ev->topic, s_topic_img, (size_t)ev->topic_len) == 0);
+                if (!s_receiving_img && strncmp(ev->topic, s_topic_cmd, (size_t)ev->topic_len) == 0) {
+                    handle_cloud_cmd_json(ev->data, ev->data_len);
+                }
+            }
+            if (s_receiving_img && ev->total_data_len == RECIPE_IMG_BYTES) {
+                if (ev->current_data_offset == 0) {
+                    if (s_img_fp != NULL) { fclose(s_img_fp); s_img_fp = NULL; }
+                    s_img_fp = fopen(RECIPE_IMG_PATH, "wb");
+                }
+                if (s_img_fp != NULL && ev->data_len > 0) {
+                    fwrite(ev->data, 1, (size_t)ev->data_len, s_img_fp);
+                }
+                if (ev->current_data_offset + ev->data_len >= ev->total_data_len) {
+                    if (s_img_fp != NULL) { fclose(s_img_fp); s_img_fp = NULL; }
+                    s_receiving_img = false;
+                    oven_cmd_t c = { .type = CMD_RECIPE_IMG_UPDATED };
+                    app_state_send_cmd(&c);
+                    ESP_LOGI(TAG, "已透過雲端 MQTT 接收完整 80x80 食譜圖片！");
+                }
             }
             break;
         case MQTT_EVENT_ERROR:
@@ -250,6 +279,7 @@ static esp_err_t start_client_internal(void)
 
     snprintf(s_topic_status, sizeof(s_topic_status), "oven/%s/status", s_dev_id);
     snprintf(s_topic_cmd, sizeof(s_topic_cmd), "oven/%s/cmd", s_dev_id);
+    snprintf(s_topic_img, sizeof(s_topic_img), "oven/%s/img", s_dev_id);
 
     char uri[140];
     snprintf(uri, sizeof(uri), "mqtts://%s:%u", s_host, (unsigned)s_port);

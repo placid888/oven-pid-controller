@@ -225,9 +225,9 @@ class OvenRepository {
     }
 
     /**
-     * 將食譜 Drawable 插畫縮放並轉為 80x80 大端序 RGB565（12.8 KB），傳送至 ESP32 顯示
+     * 將食譜 Drawable 插畫縮放並轉為 80x80 大端序 RGB565（12.8 KB）
      */
-    suspend fun uploadRecipeImage(ip: String, resources: Resources, drawableResId: Int): Result<Unit> =
+    suspend fun encodeRecipeImageRgb565(resources: Resources, drawableResId: Int): Result<ByteArray> =
         withContext(Dispatchers.IO) {
             try {
                 val src = BitmapFactory.decodeResource(resources, drawableResId)
@@ -243,16 +243,26 @@ class OvenRepository {
                     val g = (c shr 8) and 0xFF
                     val b = c and 0xFF
                     val rgb565 = ((r and 0xF8) shl 8) or ((g and 0xFC) shl 3) or (b shr 3)
-                    /* ESP32 SPI LCD 需要大端序（High byte first） */
                     out[i * 2] = ((rgb565 shr 8) and 0xFF).toByte()
                     out[i * 2 + 1] = (rgb565 and 0xFF).toByte()
                 }
                 if (scaled != src) scaled.recycle()
                 src.recycle()
+                Result.success(out)
+            } catch (e: Exception) {
+                Result.failure(e)
+            }
+        }
 
+    /**
+     * 透過區網 HTTP 上傳 80x80 RGB565 食譜圖片至 ESP32
+     */
+    suspend fun uploadRecipeImageBytes(ip: String, rgb565Bytes: ByteArray): Result<Unit> =
+        withContext(Dispatchers.IO) {
+            try {
                 val req = Request.Builder()
                     .url("http://$ip/api/recipe-img")
-                    .post(out.toRequestBody(binMedia))
+                    .post(rgb565Bytes.toRequestBody(binMedia))
                     .build()
                 client.newCall(req).execute().use { resp ->
                     if (resp.isSuccessful) Result.success(Unit)

@@ -500,7 +500,8 @@ static void ui_loop_task(void *arg)
                 } else if (hit(&R_SYS_SLEEP, pt.x, pt.y)) {
                     audio_sfx_play(SFX_TOUCH_CLICK);
                     while (touch_is_pressed()) vTaskDelay(pdMS_TO_TICKS(20));
-                    screensaver_enter_now(st.top_temp, st.bot_temp, oven_mode_to_zh(st.mode));
+                    screensaver_enter_now(st.top_temp, st.bot_temp,
+                                          st.recipe_name[0] ? st.recipe_name : oven_mode_to_zh(st.mode));
                     vTaskDelay(pdMS_TO_TICKS(150));
                     continue;
                 } else if (hit(&R_SYS_CAL, pt.x, pt.y)) {
@@ -553,7 +554,8 @@ static void ui_loop_task(void *arg)
             last_refresh_us = now;
         }
 
-        screensaver_tick(st.top_temp, st.bot_temp, oven_mode_to_zh(st.mode));
+        screensaver_tick(st.top_temp, st.bot_temp,
+                         st.recipe_name[0] ? st.recipe_name : oven_mode_to_zh(st.mode));
         vTaskDelay(pdMS_TO_TICKS(30));
     }
 }

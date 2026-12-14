@@ -26,6 +26,7 @@ class MqttCloudClient {
     private var client: MqttClient? = null
     private var topicCmd: String = "oven/oven01/cmd"
     private var topicStatus: String = "oven/oven01/status"
+    private var topicImg: String = "oven/oven01/img"
 
     suspend fun connect(
         cfg: MqttConfig,
@@ -42,6 +43,7 @@ class MqttCloudClient {
             val dev = cfg.devId.ifBlank { "oven01" }
             topicStatus = "oven/$dev/status"
             topicCmd = "oven/$dev/cmd"
+            topicImg = "oven/$dev/img"
 
             val brokerUri = "ssl://${cfg.host.trim()}:${cfg.port}"
             val clientId = "oven-android-${UUID.randomUUID().toString().take(8)}"
@@ -99,6 +101,23 @@ class MqttCloudClient {
             }
             val msg = MqttMessage(jsonStr.toByteArray(Charsets.UTF_8)).apply { qos = 1 }
             c.publish(topicCmd, msg)
+            Result.success(Unit)
+        } catch (e: Exception) {
+            Result.failure(e)
+        }
+    }
+
+    /**
+     * 透過雲端 MQTT 傳送 80x80 RGB565 食譜二進位圖片（12.8 KB）
+     */
+    suspend fun publishRecipeImage(rgb565Bytes: ByteArray): Result<Unit> = withContext(Dispatchers.IO) {
+        try {
+            val c = client
+            if (c == null || !c.isConnected) {
+                return@withContext Result.failure(IllegalStateException("雲端 MQTT 尚未連線"))
+            }
+            val msg = MqttMessage(rgb565Bytes).apply { qos = 0 }
+            c.publish(topicImg, msg)
             Result.success(Unit)
         } catch (e: Exception) {
             Result.failure(e)

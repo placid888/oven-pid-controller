@@ -260,7 +260,7 @@ class OvenViewModel(application: Application) : AndroidViewModel(application) {
     fun clearFault() = sendControlJson(JSONObject().put("clear_fault", true))
 
     /**
-     * 一鍵套用食譜：送出溫度/時間/風扇參數，並在區網下同步將 80x80 彩色插畫傳給 ESP32 顯示
+     * 一鍵套用食譜：送出溫度/時間/風扇參數，且不論區網或雲端 4G/5G 皆同步傳送 80x80 彩色插畫至 ESP32
      */
     fun applyRecipe(recipe: OvenRecipe) {
         val recObj = JSONObject()
@@ -273,12 +273,22 @@ class OvenViewModel(application: Application) : AndroidViewModel(application) {
 
         val payload = JSONObject().put("recipe", recObj)
         viewModelScope.launch {
+            val imgBytes = repo.encodeRecipeImageRgb565(
+                getApplication<Application>().resources,
+                recipe.imageRes
+            ).getOrNull()
+
             if (_uiState.value.channel == ConnChannel.CLOUD) {
                 mqttClient.publishCommand(payload.toString())
+                if (imgBytes != null) {
+                    mqttClient.publishRecipeImage(imgBytes)
+                }
             } else {
                 val ip = _uiState.value.ip.trim()
                 repo.sendControl(ip, payload)
-                repo.uploadRecipeImage(ip, getApplication<Application>().resources, recipe.imageRes)
+                if (imgBytes != null) {
+                    repo.uploadRecipeImageBytes(ip, imgBytes)
+                }
             }
         }
     }
