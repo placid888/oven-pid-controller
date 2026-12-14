@@ -1,0 +1,8 @@
+# 4MB Flash 客製分區表（支援手機雙分區 Wi-Fi OTA 與自訂開機動畫儲存）
+# Name,   Type, SubType, Offset,   Size,     Flags
+nvs,      data, nvs,     0x9000,   0x6000,
+otadata,  data, ota,     0xf000,   0x2000,
+phy_init, data, phy,     0x11000,  0x1000,
+ota_0,    app,  ota_0,   0x20000,  0x180000,
+ota_1,    app,  ota_1,   0x1A0000, 0x180000,
+storage,  data, spiffs,  0x320000, 0xE0000,

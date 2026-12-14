@@ -1,314 +1,180 @@
 /**
  * @file app_main.c
- * @brief 階段 1：ESP32-2432S028 螢幕點亮與 XPT2046 觸控驗證程式
- *
- * 驗證目標：
- * 1. 確認螢幕背光與 ST7789 驅動初始化是否正常。
- * 2. 畫面由上至下繪製「紅 / 綠 / 藍 / 白」四色區塊，確認色彩順序與反相設定。
- * 3. 讀取 XPT2046 原始觸控座標，於序列埠印出並在螢幕對應位置畫出黃色標記點。
+ * @brief 階段 2A 主程式：4MB OTA 防回滾驗證、科技感開機動畫、GPIO26 音效、
+ *        3 點觸控自動校正（NVS）與防烙印螢幕保護程式實機驗證
  */
 
-#include <stdint.h>
+#include <stdio.h>
 #include <stdbool.h>
-#include <stdlib.h>
-
 #include "freertos/FreeRTOS.h"
 #include "freertos/task.h"
 #include "esp_err.h"
 #include "esp_log.h"
-#include "esp_rom_sys.h"
-#include "driver/gpio.h"
-#include "driver/spi_master.h"
-#include "esp_lcd_panel_io.h"
-#include "esp_lcd_panel_ops.h"
-#include "esp_lcd_panel_vendor.h"
+#include "esp_ota_ops.h"
+#include "nvs_flash.h"
 
 #include "board_pins.h"
+#include "display_gfx.h"
+#include "audio_sfx.h"
+#include "touch_xpt2046.h"
+#include "boot_anim.h"
+#include "screensaver.h"
 
-static const char *TAG = "STAGE1_BRINGUP";
+static const char *TAG = "OVEN_MAIN";
 
-/* XPT2046 控制指令：12-bit 差動量測模式 */
-#define XPT2046_CMD_READ_X      0xD0
-#define XPT2046_CMD_READ_Y      0x90
+/* 階段 2A 驗證頁面的四個功能按鈕區域 */
+typedef struct {
+    int x, y, w, h;
+} ui_rect_t;
 
-/**
- * @brief 將 8-bit RGB 轉為 SPI 螢幕所需的大端序（Big-Endian）RGB565 格式
- */
-static inline uint16_t rgb565_be(uint8_t r, uint8_t g, uint8_t b)
+static const ui_rect_t BTN_REPLAY_BOOT = { 14, 152, 140, 34 };
+static const ui_rect_t BTN_RECALIBRATE = {166, 152, 140, 34 };
+static const ui_rect_t BTN_SCREENSAVER = { 14, 194, 140, 34 };
+static const ui_rect_t BTN_SFX_TEST    = {166, 194, 140, 34 };
+
+static bool hit_test(const ui_rect_t *r, int x, int y)
 {
-    uint16_t val = (uint16_t)(((r & 0xF8) << 8) | ((g & 0xFC) << 3) | (b >> 3));
-    return (uint16_t)((val >> 8) | (val << 8));
+    return (x >= r->x && x < (r->x + r->w) && y >= r->y && y < (r->y + r->h));
 }
 
-/**
- * @brief 填滿指定矩形區域為單一顏色（分段傳送，避免佔用過大靜態 RAM）
- */
-static esp_err_t lcd_fill_rect(esp_lcd_panel_handle_t panel,
-                               int x0, int y0, int x1, int y1,
-                               uint16_t color_be)
+static esp_err_t init_nvs(void)
 {
-    if (x0 < 0) x0 = 0;
-    if (y0 < 0) y0 = 0;
-    if (x1 > BOARD_TFT_WIDTH) x1 = BOARD_TFT_WIDTH;
-    if (y1 > BOARD_TFT_HEIGHT) y1 = BOARD_TFT_HEIGHT;
-    if (x0 >= x1 || y0 >= y1) {
-        return ESP_OK;
+    esp_err_t ret = nvs_flash_init();
+    if (ret == ESP_ERR_NVS_NO_FREE_PAGES || ret == ESP_ERR_NVS_NEW_VERSION_FOUND) {
+        ESP_LOGW(TAG, "NVS 需重新格式化");
+        ESP_ERROR_CHECK(nvs_flash_erase());
+        ret = nvs_flash_init();
     }
-
-    const int width = x1 - x0;
-    const int chunk_lines = 20;
-    uint16_t *line_buf = heap_caps_malloc((size_t)(width * chunk_lines) * sizeof(uint16_t), MALLOC_CAP_DMA);
-    if (line_buf == NULL) {
-        ESP_LOGE(TAG, "DMA 緩衝區配置失敗");
-        return ESP_ERR_NO_MEM;
-    }
-
-    for (int i = 0; i < width * chunk_lines; i++) {
-        line_buf[i] = color_be;
-    }
-
-    esp_err_t ret = ESP_OK;
-    for (int y = y0; y < y1; y += chunk_lines) {
-        int y_end = (y + chunk_lines < y1) ? (y + chunk_lines) : y1;
-        ret = esp_lcd_panel_draw_bitmap(panel, x0, y, x1, y_end, line_buf);
-        if (ret != ESP_OK) {
-            ESP_LOGE(TAG, "繪圖失敗 (y=%d): %s", y, esp_err_to_name(ret));
-            break;
-        }
-    }
-
-    free(line_buf);
     return ret;
 }
 
-/**
- * @brief 初始化 2.8 吋 TFT 螢幕（HSPI + ST7789）與背光
- */
-static esp_err_t lcd_init(esp_lcd_panel_handle_t *out_panel)
+static void draw_stage2a_dashboard(float top_temp, float bot_temp, const char *last_msg)
 {
-    /* 1. 先將背光腳位設為關閉，待螢幕初始化完成再點亮，避免開機白屏閃爍 */
-    gpio_config_t bl_cfg = {
-        .pin_bit_mask = (1ULL << BOARD_TFT_PIN_BL),
-        .mode = GPIO_MODE_OUTPUT,
-        .pull_up_en = GPIO_PULLUP_DISABLE,
-        .pull_down_en = GPIO_PULLDOWN_DISABLE,
-        .intr_type = GPIO_INTR_DISABLE,
-    };
-    esp_err_t ret = gpio_config(&bl_cfg);
-    if (ret != ESP_OK) {
-        return ret;
-    }
-    gpio_set_level(BOARD_TFT_PIN_BL, 0);
+    gfx_fill_screen(COLOR_BG_DARK);
 
-    /* 2. 初始化 HSPI 匯流排 */
-    spi_bus_config_t bus_cfg = {
-        .mosi_io_num = BOARD_TFT_PIN_MOSI,
-        .miso_io_num = BOARD_TFT_PIN_MISO,
-        .sclk_io_num = BOARD_TFT_PIN_SCLK,
-        .quadwp_io_num = -1,
-        .quadhd_io_num = -1,
-        .max_transfer_sz = BOARD_TFT_WIDTH * 40 * sizeof(uint16_t),
-    };
-    ret = spi_bus_initialize(BOARD_TFT_SPI_HOST, &bus_cfg, SPI_DMA_CH_AUTO);
-    if (ret != ESP_OK) {
-        ESP_LOGE(TAG, "TFT SPI 匯流排初始化失敗: %s", esp_err_to_name(ret));
-        return ret;
-    }
+    /* 頂部科技感狀態列 */
+    gfx_fill_rect(0, 0, GFX_WIDTH, 28, COLOR_PANEL);
+    gfx_draw_hline(0, 28, GFX_WIDTH, COLOR_CYAN_DIM);
+    gfx_draw_string(10, 7, "THERMO CORE // STAGE 2A", COLOR_CYAN, COLOR_PANEL, 2);
 
-    /* 3. 建立 SPI LCD IO 控制介面 */
-    esp_lcd_panel_io_handle_t io_handle = NULL;
-    esp_lcd_panel_io_spi_config_t io_cfg = {
-        .dc_gpio_num = BOARD_TFT_PIN_DC,
-        .cs_gpio_num = BOARD_TFT_PIN_CS,
-        .pclk_hz = 20 * 1000 * 1000,
-        .lcd_cmd_bits = 8,
-        .lcd_param_bits = 8,
-        .spi_mode = 0,
-        .trans_queue_depth = 10,
-    };
-    ret = esp_lcd_new_panel_io_spi((esp_lcd_spi_bus_handle_t)BOARD_TFT_SPI_HOST, &io_cfg, &io_handle);
-    if (ret != ESP_OK) {
-        ESP_LOGE(TAG, "建立 LCD IO 失敗: %s", esp_err_to_name(ret));
-        return ret;
-    }
+    /* 左右兩區：上火與下火溫度卡片（模擬數據預覽） */
+    gfx_fill_rect(14, 38, 140, 74, COLOR_PANEL);
+    gfx_draw_rect(14, 38, 140, 74, COLOR_ORANGE);
+    gfx_draw_string(24, 46, "TOP ZONE (SIM)", COLOR_ORANGE, COLOR_PANEL, 1);
+    char buf[24];
+    snprintf(buf, sizeof(buf), "%5.1f C", top_temp);
+    gfx_draw_string(24, 68, buf, COLOR_WHITE, COLOR_PANEL, 2);
+    gfx_draw_string(24, 94, "TARGET: 42.0 C", COLOR_GRAY, COLOR_PANEL, 1);
 
-    /* 4. 建立 ST7789 面板驅動（雙 USB 版 ESP32-2432S028 常見驅動） */
-    esp_lcd_panel_dev_config_t panel_cfg = {
-        .reset_gpio_num = BOARD_TFT_PIN_RST,
-#ifdef CONFIG_OVEN_LCD_BGR_ORDER
-        .rgb_ele_order = LCD_RGB_ELEMENT_ORDER_BGR,
-#else
-        .rgb_ele_order = LCD_RGB_ELEMENT_ORDER_RGB,
-#endif
-        .bits_per_pixel = 16,
-    };
-    ret = esp_lcd_new_panel_st7789(io_handle, &panel_cfg, out_panel);
-    if (ret != ESP_OK) {
-        ESP_LOGE(TAG, "建立 ST7789 面板失敗: %s", esp_err_to_name(ret));
-        return ret;
-    }
+    gfx_fill_rect(166, 38, 140, 74, COLOR_PANEL);
+    gfx_draw_rect(166, 38, 140, 74, COLOR_AMBER);
+    gfx_draw_string(176, 46, "BOT ZONE (SIM)", COLOR_AMBER, COLOR_PANEL, 1);
+    snprintf(buf, sizeof(buf), "%5.1f C", bot_temp);
+    gfx_draw_string(176, 68, buf, COLOR_WHITE, COLOR_PANEL, 2);
+    gfx_draw_string(176, 94, "TARGET: 42.0 C", COLOR_GRAY, COLOR_PANEL, 1);
 
-    ESP_ERROR_CHECK(esp_lcd_panel_reset(*out_panel));
-    ESP_ERROR_CHECK(esp_lcd_panel_init(*out_panel));
+    /* 狀態與觸控座標回饋列 */
+    gfx_fill_rect(14, 120, 292, 24, COLOR_PANEL);
+    gfx_draw_rect(14, 120, 292, 24, COLOR_PANEL_BORDER);
+    gfx_draw_string(22, 128, last_msg ? last_msg : "READY - TAP ANY BUTTON", COLOR_GREEN, COLOR_PANEL, 1);
 
-#ifdef CONFIG_OVEN_LCD_INVERT_COLOR
-    ESP_ERROR_CHECK(esp_lcd_panel_invert_color(*out_panel, true));
-#else
-    ESP_ERROR_CHECK(esp_lcd_panel_invert_color(*out_panel, false));
-#endif
-
-    ESP_ERROR_CHECK(esp_lcd_panel_disp_on_off(*out_panel, true));
-
-    /* 點亮背光 */
-    gpio_set_level(BOARD_TFT_PIN_BL, 1);
-    return ESP_OK;
-}
-
-/**
- * @brief 初始化 XPT2046 觸控軟體 SPI 腳位
- */
-static esp_err_t touch_init(void)
-{
-    gpio_config_t out_cfg = {
-        .pin_bit_mask = (1ULL << BOARD_TOUCH_PIN_CLK) |
-                        (1ULL << BOARD_TOUCH_PIN_MOSI) |
-                        (1ULL << BOARD_TOUCH_PIN_CS),
-        .mode = GPIO_MODE_OUTPUT,
-        .pull_up_en = GPIO_PULLUP_DISABLE,
-        .pull_down_en = GPIO_PULLDOWN_DISABLE,
-        .intr_type = GPIO_INTR_DISABLE,
-    };
-    esp_err_t ret = gpio_config(&out_cfg);
-    if (ret != ESP_OK) {
-        return ret;
-    }
-
-    gpio_set_level(BOARD_TOUCH_PIN_CS, 1);
-    gpio_set_level(BOARD_TOUCH_PIN_CLK, 0);
-    gpio_set_level(BOARD_TOUCH_PIN_MOSI, 0);
-
-    gpio_config_t in_cfg = {
-        .pin_bit_mask = (1ULL << BOARD_TOUCH_PIN_MISO) |
-                        (1ULL << BOARD_TOUCH_PIN_IRQ),
-        .mode = GPIO_MODE_INPUT,
-        .pull_up_en = GPIO_PULLUP_DISABLE,   /* GPIO 36/39 無內建上下拉 */
-        .pull_down_en = GPIO_PULLDOWN_DISABLE,
-        .intr_type = GPIO_INTR_DISABLE,
-    };
-    return gpio_config(&in_cfg);
-}
-
-/**
- * @brief 透過軟體 SPI 讀取 XPT2046 單一通道 12-bit 原始數值
- */
-static uint16_t touch_read_channel(uint8_t cmd)
-{
-    uint16_t result = 0;
-
-    gpio_set_level(BOARD_TOUCH_PIN_CS, 0);
-    esp_rom_delay_us(2);
-
-    /* 送出 8-bit 指令 */
-    for (int i = 7; i >= 0; i--) {
-        gpio_set_level(BOARD_TOUCH_PIN_MOSI, (cmd >> i) & 0x01);
-        esp_rom_delay_us(2);
-        gpio_set_level(BOARD_TOUCH_PIN_CLK, 1);
-        esp_rom_delay_us(2);
-        gpio_set_level(BOARD_TOUCH_PIN_CLK, 0);
-    }
-
-    /* 等待忙碌週期並讀回 12-bit 數值 */
-    gpio_set_level(BOARD_TOUCH_PIN_MOSI, 0);
-    for (int i = 0; i < 12; i++) {
-        gpio_set_level(BOARD_TOUCH_PIN_CLK, 1);
-        esp_rom_delay_us(2);
-        result = (uint16_t)((result << 1) | (gpio_get_level(BOARD_TOUCH_PIN_MISO) & 0x01));
-        gpio_set_level(BOARD_TOUCH_PIN_CLK, 0);
-        esp_rom_delay_us(2);
-    }
-
-    /* 補完剩餘 4 個時脈 */
-    for (int i = 0; i < 4; i++) {
-        gpio_set_level(BOARD_TOUCH_PIN_CLK, 1);
-        esp_rom_delay_us(2);
-        gpio_set_level(BOARD_TOUCH_PIN_CLK, 0);
-        esp_rom_delay_us(2);
-    }
-
-    gpio_set_level(BOARD_TOUCH_PIN_CS, 1);
-    return result;
-}
-
-/**
- * @brief 檢查是否觸碰並取 3 次平均原始座標
- */
-static bool touch_get_raw(uint16_t *raw_x, uint16_t *raw_y)
-{
-    if (gpio_get_level(BOARD_TOUCH_PIN_IRQ) != 0) {
-        return false;
-    }
-
-    uint32_t sum_x = 0;
-    uint32_t sum_y = 0;
-    const int samples = 3;
-
-    for (int i = 0; i < samples; i++) {
-        sum_x += touch_read_channel(XPT2046_CMD_READ_X);
-        sum_y += touch_read_channel(XPT2046_CMD_READ_Y);
-    }
-
-    *raw_x = (uint16_t)(sum_x / samples);
-    *raw_y = (uint16_t)(sum_y / samples);
-
-    /* 過濾無效邊界雜訊（0 或 4095） */
-    return (*raw_x > 50 && *raw_x < 4050 && *raw_y > 50 && *raw_y < 4050);
+    /* 四個互動功能測試按鈕 */
+    gfx_draw_button(BTN_REPLAY_BOOT.x, BTN_REPLAY_BOOT.y, BTN_REPLAY_BOOT.w, BTN_REPLAY_BOOT.h,
+                    "REPLAY ANIM", COLOR_PANEL, COLOR_CYAN, COLOR_WHITE, 1);
+    gfx_draw_button(BTN_RECALIBRATE.x, BTN_RECALIBRATE.y, BTN_RECALIBRATE.w, BTN_RECALIBRATE.h,
+                    "RECALIBRATE", COLOR_PANEL, COLOR_AMBER, COLOR_WHITE, 1);
+    gfx_draw_button(BTN_SCREENSAVER.x, BTN_SCREENSAVER.y, BTN_SCREENSAVER.w, BTN_SCREENSAVER.h,
+                    "SCREENSAVER", COLOR_PANEL, COLOR_CYAN_DIM, COLOR_WHITE, 1);
+    gfx_draw_button(BTN_SFX_TEST.x, BTN_SFX_TEST.y, BTN_SFX_TEST.w, BTN_SFX_TEST.h,
+                    "TEST SFX", COLOR_PANEL, COLOR_GREEN, COLOR_WHITE, 1);
 }
 
 void app_main(void)
 {
-    ESP_LOGI(TAG, "=== 烤箱雙 PID 溫控系統：階段 1 螢幕與觸控驗證 ===");
-#ifdef CONFIG_OVEN_SIMULATION_MODE
-    ESP_LOGI(TAG, "目前模式：虛擬烤箱模擬模式 (SIMULATION_MODE=ON)");
-#else
-    ESP_LOGI(TAG, "目前模式：真實硬體模式 (SIMULATION_MODE=OFF)");
-#endif
+    ESP_LOGI(TAG, "=== 烤箱雙 PID 溫控系統：階段 2A 啟動 ===");
 
-    esp_lcd_panel_handle_t panel = NULL;
-    esp_err_t ret = lcd_init(&panel);
-    if (ret != ESP_OK) {
-        ESP_LOGE(TAG, "螢幕初始化失敗，停止啟動");
-        return;
+    /* 1. 初始化 NVS 與確認 OTA 新版韌體有效（防止誤回滾） */
+    ESP_ERROR_CHECK(init_nvs());
+    esp_ota_mark_app_valid_cancel_rollback();
+
+    /* 2. 掛載 SPIFFS /storage（預留自訂開機動畫空間） */
+    boot_anim_storage_init();
+
+    /* 3. 初始化橫向 320x240 螢幕、PWM 背光與 GPIO 26 音效引擎 */
+    ESP_ERROR_CHECK(gfx_init());
+    ESP_ERROR_CHECK(audio_sfx_init());
+    ESP_ERROR_CHECK(touch_init());
+
+    /* 4. 播放 3.5 秒科技感開機動畫 */
+    boot_anim_play();
+
+    /* 5. 若 NVS 尚未有觸控校正資料，自動啟動 3 點校正精靈 */
+    if (!touch_is_calibrated()) {
+        ESP_LOGI(TAG, "尚未校正觸控，進入 3 點自動校正精靈");
+        touch_run_calibration();
     }
 
-    ret = touch_init();
-    if (ret != ESP_OK) {
-        ESP_LOGE(TAG, "觸控初始化失敗: %s", esp_err_to_name(ret));
-        return;
-    }
+    /* 6. 初始化螢幕保護程式（預設 45 秒無操作自動漸暗進入防烙印畫面） */
+    screensaver_init(45);
 
-    /* 由上至下繪製四色測試區塊：紅 -> 綠 -> 藍 -> 白 */
-    ESP_LOGI(TAG, "開始繪製四色測試區塊（由上而下應為：紅、綠、藍、白）");
-    ESP_ERROR_CHECK(lcd_fill_rect(panel, 0,   0, 240,  80, rgb565_be(255,   0,   0)));
-    ESP_ERROR_CHECK(lcd_fill_rect(panel, 0,  80, 240, 160, rgb565_be(  0, 255,   0)));
-    ESP_ERROR_CHECK(lcd_fill_rect(panel, 0, 160, 240, 240, rgb565_be(  0,   0, 255)));
-    ESP_ERROR_CHECK(lcd_fill_rect(panel, 0, 240, 240, 320, rgb565_be(255, 255, 255)));
+    float sim_top = 41.8f;
+    float sim_bot = 42.1f;
+    char status_msg[44] = "CALIBRATED! TAP BUTTON OR SCREEN";
+    draw_stage2a_dashboard(sim_top, sim_bot, status_msg);
 
-    ESP_LOGI(TAG, "測試畫面繪製完成！請輕觸螢幕四個角落觀察座標輸出。");
-
-    const uint16_t marker_color = rgb565_be(255, 255, 0); /* 黃色觸控標記點 */
     while (1) {
-        uint16_t raw_x = 0;
-        uint16_t raw_y = 0;
-        if (touch_get_raw(&raw_x, &raw_y)) {
-            /* 粗略對應至 240x320，實測四角原始值後再做精準校正 */
-            int px = (int)((raw_x * BOARD_TFT_WIDTH) / 4096);
-            int py = (int)((raw_y * BOARD_TFT_HEIGHT) / 4096);
-            ESP_LOGI(TAG, "觸控偵測 -> raw_x=%u, raw_y=%u (粗略座標 x=%d, y=%d)",
-                     raw_x, raw_y, px, py);
-            lcd_fill_rect(panel, px - 4, py - 4, px + 5, py + 5, marker_color);
-            vTaskDelay(pdMS_TO_TICKS(120));
-        } else {
-            vTaskDelay(pdMS_TO_TICKS(30));
+        touch_point_t pt;
+        if (touch_read(&pt)) {
+            /* 若原本在螢幕保護狀態，本次點擊僅喚醒並重繪主頁，不誤觸按鈕 */
+            if (screensaver_wake()) {
+                draw_stage2a_dashboard(sim_top, sim_bot, "WOKEN FROM SCREENSAVER");
+                while (touch_is_pressed()) {
+                    vTaskDelay(pdMS_TO_TICKS(20));
+                }
+                vTaskDelay(pdMS_TO_TICKS(100));
+                continue;
+            }
+
+            screensaver_notify_activity();
+            ESP_LOGI(TAG, "觸控點擊 -> x=%d, y=%d (raw=%u,%u)", pt.x, pt.y, pt.raw_x, pt.raw_y);
+
+            if (hit_test(&BTN_REPLAY_BOOT, pt.x, pt.y)) {
+                audio_sfx_play(SFX_CONFIRM);
+                boot_anim_play();
+                screensaver_notify_activity();
+                draw_stage2a_dashboard(sim_top, sim_bot, "BOOT ANIM REPLAYED");
+            } else if (hit_test(&BTN_RECALIBRATE, pt.x, pt.y)) {
+                audio_sfx_play(SFX_MODE_SWITCH);
+                touch_run_calibration();
+                screensaver_notify_activity();
+                draw_stage2a_dashboard(sim_top, sim_bot, "TOUCH RECALIBRATED");
+            } else if (hit_test(&BTN_SCREENSAVER, pt.x, pt.y)) {
+                audio_sfx_play(SFX_TOUCH_CLICK);
+                while (touch_is_pressed()) {
+                    vTaskDelay(pdMS_TO_TICKS(20));
+                }
+                screensaver_enter_now(sim_top, sim_bot, "YOGURT");
+                vTaskDelay(pdMS_TO_TICKS(150));
+                continue;
+            } else if (hit_test(&BTN_SFX_TEST, pt.x, pt.y)) {
+                audio_sfx_play(SFX_DONE);
+                snprintf(status_msg, sizeof(status_msg), "PLAYED SFX_DONE ON GPIO26");
+                draw_stage2a_dashboard(sim_top, sim_bot, status_msg);
+            } else {
+                audio_sfx_play(SFX_TOUCH_CLICK);
+                snprintf(status_msg, sizeof(status_msg), "TAP OK -> X:%3d Y:%3d", pt.x, pt.y);
+                gfx_fill_rect(15, 121, 290, 22, COLOR_PANEL);
+                gfx_draw_string(22, 128, status_msg, COLOR_CYAN, COLOR_PANEL, 1);
+            }
+
+            /* 等待放開防連點 */
+            while (touch_is_pressed()) {
+                vTaskDelay(pdMS_TO_TICKS(20));
+            }
+            vTaskDelay(pdMS_TO_TICKS(80));
         }
+
+        screensaver_tick(sim_top, sim_bot, "YOGURT");
+        vTaskDelay(pdMS_TO_TICKS(30));
     }
 }

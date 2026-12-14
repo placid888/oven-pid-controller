@@ -1,10 +1,18 @@
 idf_component_register(
     SRCS
         "app_main.c"
+        "display_gfx.c"
+        "audio_sfx.c"
+        "touch_xpt2046.c"
+        "boot_anim.c"
+        "screensaver.c"
     INCLUDE_DIRS
         "."
     REQUIRES
         esp_lcd
         driver
         esp_timer
+        nvs_flash
+        app_update
+        spiffs
 )
