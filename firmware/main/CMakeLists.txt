@@ -13,6 +13,7 @@ idf_component_register(
         "ui_main.c"
         "ui_wifi_kb.c"
         "net_server.c"
+        "mqtt_cloud.c"
     INCLUDE_DIRS
         "."
     REQUIRES
@@ -28,4 +29,6 @@ idf_component_register(
         esp_http_server
         json
         lwip
+        mqtt
+        mbedtls
 )

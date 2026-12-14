@@ -20,8 +20,10 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.ovenpid.app.data.MqttConfig
 
 private val BgDark = Color(0xFF080D16)
 private val PanelBg = Color(0xFF121C2C)
@@ -154,6 +156,27 @@ private fun FaultBanner(faultText: String, onClear: () -> Unit) {
 private fun MonitorTab(state: OvenUiState, vm: OvenViewModel) {
     val st = state.status
     val step = if (st.mode == "yogurt") 1f else 5f
+    var showRemoteBakeConfirm by remember { mutableStateOf(false) }
+
+    if (showRemoteBakeConfirm) {
+        AlertDialog(
+            onDismissRequest = { showRemoteBakeConfirm = false },
+            title = { Text("跨網遠端啟動高溫烘焙確認", color = Orange, fontWeight = FontWeight.Bold) },
+            text = { Text("目前為雲端跨網連線，請確認烤箱腔體內無易燃物與塑膠容器，確定要遠端啟動高溫烘焙嗎？") },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        showRemoteBakeConfirm = false
+                        vm.setMode("bake")
+                    },
+                    colors = ButtonDefaults.buttonColors(containerColor = Orange)
+                ) { Text("確認啟動") }
+            },
+            dismissButton = {
+                OutlinedButton(onClick = { showRemoteBakeConfirm = false }) { Text("取消") }
+            }
+        )
+    }
 
     // 狀態摘要列
     Row(
@@ -229,7 +252,15 @@ private fun MonitorTab(state: OvenUiState, vm: OvenViewModel) {
         }
 
         Button(
-            onClick = { vm.setMode(if (st.mode == "bake") "standby" else "bake") },
+            onClick = {
+                if (st.mode == "bake") {
+                    vm.setMode("standby")
+                } else if (state.channel == ConnChannel.CLOUD) {
+                    showRemoteBakeConfirm = true
+                } else {
+                    vm.setMode("bake")
+                }
+            },
             colors = ButtonDefaults.buttonColors(
                 containerColor = if (st.mode == "bake") Red else Color(0xFF7E3A10),
                 contentColor = Color.White
@@ -507,6 +538,95 @@ private fun DeviceOtaTab(
         Text("SNTP 校時：${if (state.status.timeSynced) "已同步台灣時間" else "未校時"}", color = TextSub, fontSize = 13.sp)
     }
 
+    // 雲端 MQTT TLS 跨網設定卡片（例如免費 HiveMQ Cloud / EMQX Cloud）
+    var mqHost by remember(state.mqttConfig.host) { mutableStateOf(state.mqttConfig.host) }
+    var mqPort by remember(state.mqttConfig.port) { mutableStateOf(state.mqttConfig.port.toString()) }
+    var mqUser by remember(state.mqttConfig.user) { mutableStateOf(state.mqttConfig.user) }
+    var mqPass by remember(state.mqttConfig.pass) { mutableStateOf(state.mqttConfig.pass) }
+    var mqDevId by remember(state.mqttConfig.devId) { mutableStateOf(state.mqttConfig.devId) }
+
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .background(PanelBg, RoundedCornerShape(12.dp))
+            .border(1.dp, Green, RoundedCornerShape(12.dp))
+            .padding(14.dp),
+        verticalArrangement = Arrangement.spacedBy(8.dp)
+    ) {
+        Text("雲端跨網連線 (MQTT TLS 8883)", color = Green, fontWeight = FontWeight.Bold, fontSize = 15.sp)
+        Text(
+            "填入免費 HiveMQ Cloud / EMQX Cloud 帳密後，在家按「一鍵同步至 ESP32」，出門 4G/5G 即可自動跨網監控！",
+            color = TextSub,
+            fontSize = 12.sp
+        )
+
+        OutlinedTextField(
+            value = mqHost,
+            onValueChange = { mqHost = it.trim() },
+            label = { Text("MQTT Broker 主機 (例: xxx.s1.eu.hivemq.cloud)") },
+            singleLine = true,
+            modifier = Modifier.fillMaxWidth()
+        )
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            OutlinedTextField(
+                value = mqPort,
+                onValueChange = { mqPort = it.filter(Char::isDigit) },
+                label = { Text("TLS Port") },
+                singleLine = true,
+                modifier = Modifier.weight(1f)
+            )
+            OutlinedTextField(
+                value = mqDevId,
+                onValueChange = { mqDevId = it.trim() },
+                label = { Text("裝置 ID") },
+                singleLine = true,
+                modifier = Modifier.weight(1f)
+            )
+        }
+        OutlinedTextField(
+            value = mqUser,
+            onValueChange = { mqUser = it.trim() },
+            label = { Text("MQTT 帳號") },
+            singleLine = true,
+            modifier = Modifier.fillMaxWidth()
+        )
+        OutlinedTextField(
+            value = mqPass,
+            onValueChange = { mqPass = it },
+            label = { Text("MQTT 密碼") },
+            visualTransformation = PasswordVisualTransformation(),
+            singleLine = true,
+            modifier = Modifier.fillMaxWidth()
+        )
+
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            Button(
+                onClick = {
+                    val cfg = MqttConfig(mqHost, mqPort.toIntOrNull() ?: 8883, mqUser, mqPass, mqDevId.ifBlank { "oven01" })
+                    vm.saveAndSyncMqttConfig(cfg, syncToEsp32 = true)
+                },
+                colors = ButtonDefaults.buttonColors(containerColor = Green, contentColor = Color.Black),
+                modifier = Modifier.weight(1f)
+            ) {
+                Text("同步至 ESP32", fontWeight = FontWeight.Bold)
+            }
+            OutlinedButton(
+                onClick = {
+                    val cfg = MqttConfig(mqHost, mqPort.toIntOrNull() ?: 8883, mqUser, mqPass, mqDevId.ifBlank { "oven01" })
+                    vm.saveAndSyncMqttConfig(cfg, syncToEsp32 = false)
+                    vm.connectCloud()
+                },
+                modifier = Modifier.weight(1f)
+            ) {
+                Text("切換雲端連線", color = Green)
+            }
+        }
+
+        if (state.mqttSyncMessage.isNotBlank()) {
+            Text(state.mqttSyncMessage, color = Amber, fontSize = 12.sp)
+        }
+    }
+
     // 手機 Wi-Fi OTA 無線更新卡片
     Column(
         modifier = Modifier
@@ -525,15 +645,18 @@ private fun DeviceOtaTab(
 
         Button(
             onClick = onPickOta,
-            enabled = !state.otaBusy && state.isConnected,
+            enabled = !state.otaBusy && state.isConnected && state.channel == ConnChannel.LAN,
             modifier = Modifier.fillMaxWidth()
         ) {
-            Text("選擇 .bin 韌體並開始無線更新", fontWeight = FontWeight.Bold)
+            Text(
+                if (state.channel == ConnChannel.LAN) "選擇 .bin 韌體並開始無線更新" else "OTA 更新請於家用區網內進行",
+                fontWeight = FontWeight.Bold
+            )
         }
 
         OutlinedButton(
             onClick = onPickAnim,
-            enabled = !state.otaBusy && state.isConnected,
+            enabled = !state.otaBusy && state.isConnected && state.channel == ConnChannel.LAN,
             modifier = Modifier.fillMaxWidth()
         ) {
             Text("預留：上傳自訂開機動畫 (.bin)", color = Amber)

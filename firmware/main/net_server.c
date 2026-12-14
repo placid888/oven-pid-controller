@@ -6,6 +6,7 @@
 #include "net_server.h"
 #include "app_state.h"
 #include "boot_anim.h"
+#include "mqtt_cloud.h"
 
 #include <stdio.h>
 #include <string.h>
@@ -117,6 +118,11 @@ static char *build_status_json(void)
 
     cJSON_AddStringToObject(root, "net", s_ip_str);
     cJSON_AddBoolToObject(root, "time_synced", net_server_is_time_synced());
+    cJSON_AddBoolToObject(root, "mqtt_connected", mqtt_cloud_is_connected());
+    char mq_host[96] = {0}, mq_id[32] = {0};
+    mqtt_cloud_get_info(mq_host, sizeof(mq_host), mq_id, sizeof(mq_id));
+    cJSON_AddStringToObject(root, "mqtt_host", mq_host);
+    cJSON_AddStringToObject(root, "mqtt_dev_id", mq_id);
 
     const esp_app_desc_t *desc = esp_app_get_description();
     cJSON_AddStringToObject(root, "fw_version", desc ? desc->version : "unknown");
@@ -310,6 +316,35 @@ static esp_err_t handle_wifi_save(httpd_req_t *req)
         return httpd_resp_send_err(req, HTTPD_500_INTERNAL_SERVER_ERROR, "Save Wi-Fi failed");
     }
     return httpd_resp_sendstr(req, "Wi-Fi 已儲存，正在嘗試連線！");
+}
+
+static esp_err_t handle_mqtt_save(httpd_req_t *req)
+{
+    cJSON *root = NULL;
+    if (read_json_body(req, &root) != ESP_OK) {
+        return httpd_resp_send_err(req, HTTPD_400_BAD_REQUEST, "Invalid JSON");
+    }
+
+    cJSON *j_host = cJSON_GetObjectItem(root, "host");
+    cJSON *j_port = cJSON_GetObjectItem(root, "port");
+    cJSON *j_user = cJSON_GetObjectItem(root, "user");
+    cJSON *j_pass = cJSON_GetObjectItem(root, "pass");
+    cJSON *j_dev  = cJSON_GetObjectItem(root, "dev_id");
+
+    const char *host = cJSON_IsString(j_host) ? j_host->valuestring : "";
+    uint16_t port = cJSON_IsNumber(j_port) ? (uint16_t)j_port->valueint : 8883;
+    const char *user = cJSON_IsString(j_user) ? j_user->valuestring : "";
+    const char *pass = cJSON_IsString(j_pass) ? j_pass->valuestring : "";
+    const char *dev  = cJSON_IsString(j_dev)  ? j_dev->valuestring  : "oven01";
+
+    esp_err_t ret = mqtt_cloud_save_config(host, port, user, pass, dev);
+    cJSON_Delete(root);
+
+    if (ret != ESP_OK) {
+        return httpd_resp_send_err(req, HTTPD_500_INTERNAL_SERVER_ERROR, "Save MQTT failed");
+    }
+    httpd_resp_set_type(req, "application/json");
+    return httpd_resp_sendstr(req, "{\"ok\":true}");
 }
 
 static void reboot_timer_task(void *arg)
@@ -592,6 +627,7 @@ static void wifi_event_handler(void *arg, esp_event_base_t base, int32_t id, voi
         snprintf(s_ip_str, sizeof(s_ip_str), "IP:" IPSTR, IP2STR(&ev->ip_info.ip));
         ESP_LOGI(TAG, "Wi-Fi 連線成功！%s", s_ip_str);
         start_sntp_taiwan();
+        mqtt_cloud_start();
     }
 }
 
@@ -614,6 +650,7 @@ static esp_err_t start_http_server(void)
         { .uri = "/api/control",   .method = HTTP_POST, .handler = handle_control },
         { .uri = "/api/schedule",  .method = HTTP_POST, .handler = handle_schedule },
         { .uri = "/api/wifi",      .method = HTTP_POST, .handler = handle_wifi_save },
+        { .uri = "/api/mqtt",      .method = HTTP_POST, .handler = handle_mqtt_save },
         { .uri = "/api/ota",       .method = HTTP_POST, .handler = handle_ota_upload },
         { .uri = "/api/boot-anim", .method = HTTP_POST, .handler = handle_boot_anim_upload },
         { .uri = "/ws",            .method = HTTP_GET,  .handler = handle_ws, .is_websocket = true },

@@ -191,6 +191,30 @@ class OvenRepository {
     }
 
     /**
+     * 在區網內一鍵將雲端 MQTT 帳密同步儲存到 ESP32 NVS
+     */
+    suspend fun syncMqttToEsp32(ip: String, cfg: MqttConfig): Result<Unit> = withContext(Dispatchers.IO) {
+        try {
+            val body = JSONObject()
+                .put("host", cfg.host.trim())
+                .put("port", cfg.port)
+                .put("user", cfg.user.trim())
+                .put("pass", cfg.pass)
+                .put("dev_id", cfg.devId.ifBlank { "oven01" })
+            val req = Request.Builder()
+                .url("http://$ip/api/mqtt")
+                .post(body.toString().toRequestBody(jsonMedia))
+                .build()
+            client.newCall(req).execute().use { resp ->
+                if (resp.isSuccessful) Result.success(Unit)
+                else Result.failure(Exception("HTTP ${resp.code}"))
+            }
+        } catch (e: Exception) {
+            Result.failure(e)
+        }
+    }
+
+    /**
      * 串流上傳 .bin 檔案至 ESP32（支援 /api/ota 韌體更新與 /api/boot-anim 自訂開機動畫）
      */
     suspend fun uploadBinary(

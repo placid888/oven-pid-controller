@@ -78,6 +78,7 @@ oven-pid-controller/
   - [x] **階段 2C**：全繁體中文 2.8 吋觸控 UI（16×16 繁中字庫、主控頁、輔助預約頁、系統設定頁、全紅故障警報頁）
   - [x] **階段 2D**：ESP32 觸控 Wi-Fi 掃描＋英文/數字/符號小鍵盤配網（NVS 儲存＋`OvenPID-Setup` 備援熱點）、SNTP 台灣校時、UDP 區網探索、Port 80 HTTP REST API + WebSocket 推播 + 手機 Wi-Fi OTA 無線更新（詳見 `docs/API_SPEC.md`）
 - [x] **階段 3：Kotlin Android App 開發與編譯完成**（Jetpack Compose Material 3 科技暗色介面、UDP 區網自動探索、WebSocket 即時雙曲線、遠端調溫與燈/風扇控制、智慧雙軌預約定時、手機一鍵推播 OTA `.bin` 更新與自訂開機動畫上傳）
+  - [x] **階段 3B（跨網路升級）**：ESP32 ＋ Android App 雙軌連線（在家區網直連、出門 4G/5G 自動切換 **雲端 MQTT TLS 8883 加密**；支援 App 一鍵同步 MQTT 帳密至 ESP32 NVS、跨網啟動高溫烘焙二次安全確認）
 - [ ] **階段 4：外接硬體到貨實裝與安全驗收**（切換真實硬體模式、MAX31855/PCF8574T/SSR/30A 繼電器實測、接上喇叭）
 
 ---

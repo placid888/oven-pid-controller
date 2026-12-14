@@ -105,3 +105,17 @@
 ### 3.7 預留：上傳自訂開機動畫
 - **Endpoint**：`POST /api/boot-anim`
 - **Body**：自訂動畫檔（上限 700 KB），儲存至 SPIFFS `/storage/boot_anim.bin`。
+
+### 3.8 雲端 MQTT TLS 跨網設定（儲存至 NVS，絕不硬編碼）
+- **Endpoint**：`POST /api/mqtt`
+- **Body**：
+  ```json
+  {"host":"xxx.s1.eu.hivemq.cloud","port":8883,"user":"myuser","pass":"mypass","dev_id":"oven01"}
+  ```
+
+---
+
+## 4. 雲端跨網 MQTT（TLS 8883）Topic 規範
+
+- **狀態推播（ESP32 → 手機 App，每 1.5 秒）**：`oven/<dev_id>/status`（JSON 格式與 `GET /api/status` 相同）
+- **遠端控制（手機 App → ESP32，QoS 1）**：`oven/<dev_id>/cmd`（JSON 格式與 `POST /api/control` 相同；若需預約可帶入 `"schedule": { ... }` 物件）
