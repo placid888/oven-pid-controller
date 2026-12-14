@@ -15,6 +15,7 @@
 #include "boot_anim.h"
 #include "control_task.h"
 #include "ui_main.h"
+#include "net_server.h"
 
 static const char *TAG = "OVEN_MAIN";
 
@@ -54,7 +55,8 @@ void app_main(void)
         touch_run_calibration();
     }
 
-    /* 6. 啟動雙核心分工：Core 1 高優先權溫控安全 + Core 0 繁體中文觸控 UI */
+    /* 6. 啟動雙核心分工：Core 1 高優先權溫控安全 + Core 0 繁體中文觸控 UI 與網路服務 */
     ESP_ERROR_CHECK(control_task_start());
+    ESP_ERROR_CHECK(net_server_start());
     ESP_ERROR_CHECK(ui_main_start());
 }

@@ -10,6 +10,8 @@
 #include "audio_sfx.h"
 #include "boot_anim.h"
 #include "screensaver.h"
+#include "net_server.h"
+#include "ui_wifi_kb.h"
 
 #include <stdio.h>
 #include <string.h>
@@ -59,12 +61,13 @@ static const rect_t R_SCHED_GO   = { 10, 194, 144, 36 };
 static const rect_t R_SCHED_STOP = {166, 194, 144, 36 };
 
 /* ==================== 系統頁按鈕 ==================== */
-static const rect_t R_SYS_SLEEP  = { 10,  42, 144, 38 };
-static const rect_t R_SYS_CAL    = {166,  42, 144, 38 };
-static const rect_t R_SYS_ANIM   = { 10,  90, 144, 38 };
-static const rect_t R_SYS_MUTE   = {166,  90, 144, 38 };
-static const rect_t R_SYS_FAULT1 = { 10, 142, 144, 38 };
-static const rect_t R_SYS_FAULT2 = {166, 142, 144, 38 };
+static const rect_t R_SYS_SLEEP  = { 10,  36, 144, 34 };
+static const rect_t R_SYS_CAL    = {166,  36, 144, 34 };
+static const rect_t R_SYS_ANIM   = { 10,  76, 144, 34 };
+static const rect_t R_SYS_MUTE   = {166,  76, 144, 34 };
+static const rect_t R_SYS_WIFI   = { 10, 116, 300, 34 };
+static const rect_t R_SYS_FAULT1 = { 10, 156, 144, 34 };
+static const rect_t R_SYS_FAULT2 = {166, 156, 144, 34 };
 
 /* ==================== 故障頁按鈕 ==================== */
 static const rect_t R_FAULT_CLR  = { 60, 180, 200, 42 };
@@ -267,6 +270,9 @@ static void draw_sys_page(const oven_state_t *st)
                          audio_sfx_is_muted() ? "音效:靜音" : "音效:開啟",
                          COLOR_PANEL, COLOR_GREEN, COLOR_WHITE);
 
+    gfx_draw_button_utf8(R_SYS_WIFI.x, R_SYS_WIFI.y, R_SYS_WIFI.w, R_SYS_WIFI.h,
+                         "Wi-Fi 觸控設定", COLOR_PANEL, COLOR_CYAN, COLOR_CYAN);
+
     if (st->sim_mode) {
         gfx_draw_button_utf8(R_SYS_FAULT1.x, R_SYS_FAULT1.y, R_SYS_FAULT1.w, R_SYS_FAULT1.h,
                              "模擬斷線警報", COLOR_PANEL, COLOR_RED, COLOR_RED);
@@ -274,7 +280,11 @@ static void draw_sys_page(const oven_state_t *st)
                              "模擬超溫警報", COLOR_PANEL, COLOR_RED, COLOR_RED);
     }
 
-    gfx_draw_utf8_centered(200, "版本: STAGE 2BC (4MB OTA)", COLOR_GRAY, COLOR_BG_DARK);
+    char net_buf[48];
+    char ip_str[32];
+    net_server_get_status_str(ip_str, sizeof(ip_str));
+    snprintf(net_buf, sizeof(net_buf), "網路: %s", ip_str);
+    gfx_draw_utf8_centered(204, net_buf, COLOR_AMBER, COLOR_BG_DARK);
 }
 
 static void draw_fault_page(const oven_state_t *st)
@@ -484,6 +494,12 @@ static void ui_loop_task(void *arg)
                 } else if (hit(&R_SYS_MUTE, pt.x, pt.y)) {
                     audio_sfx_set_mute(!audio_sfx_is_muted());
                     audio_sfx_play(SFX_TOUCH_CLICK);
+                    need_full = true;
+                } else if (hit(&R_SYS_WIFI, pt.x, pt.y)) {
+                    audio_sfx_play(SFX_MODE_SWITCH);
+                    while (touch_is_pressed()) vTaskDelay(pdMS_TO_TICKS(20));
+                    ui_wifi_setup_run();
+                    screensaver_notify_activity();
                     need_full = true;
                 } else if (st.sim_mode && hit(&R_SYS_FAULT1, pt.x, pt.y)) {
                     oven_cmd_t c = { .type = CMD_SIM_INJECT_FAULT, .fault_val = FAULT_TC_TOP_OPEN };

@@ -11,6 +11,8 @@ idf_component_register(
         "boot_anim.c"
         "screensaver.c"
         "ui_main.c"
+        "ui_wifi_kb.c"
+        "net_server.c"
     INCLUDE_DIRS
         "."
     REQUIRES
@@ -20,4 +22,10 @@ idf_component_register(
         nvs_flash
         app_update
         spiffs
+        esp_wifi
+        esp_netif
+        esp_event
+        esp_http_server
+        json
+        lwip
 )

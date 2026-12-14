@@ -6,8 +6,10 @@
 #include "screensaver.h"
 #include "display_gfx.h"
 #include "audio_sfx.h"
+#include "net_server.h"
 
 #include <stdio.h>
+#include <time.h>
 #include "esp_timer.h"
 
 #define SCREENSAVER_DIM_BRIGHTNESS  18      /* 休眠時背光降至 18%，夜間不刺眼 */
@@ -40,11 +42,22 @@ static void draw_screensaver_card(float top_temp, float bot_temp, const char *mo
     gfx_fill_rect(x, y, SCREENSAVER_CARD_W, SCREENSAVER_CARD_H, COLOR_BG_DARK);
     gfx_draw_rect(x, y, SCREENSAVER_CARD_W, SCREENSAVER_CARD_H, COLOR_CYAN_DIM);
 
-    /* 運行時鐘（階段 2B 接入 SNTP 後會顯示真實 24 小時制時間） */
-    int64_t sec = esp_timer_get_time() / 1000000LL;
-    int hh = (int)((sec / 3600) % 24);
-    int mm = (int)((sec / 60) % 60);
-    int ss = (int)(sec % 60);
+    /* 若已 SNTP 台灣校時則顯示真實 24 小時制時鐘，否則顯示開機運行時間 */
+    int hh = 0, mm = 0, ss = 0;
+    if (net_server_is_time_synced()) {
+        time_t now_t = 0;
+        struct tm ti = {0};
+        time(&now_t);
+        localtime_r(&now_t, &ti);
+        hh = ti.tm_hour;
+        mm = ti.tm_min;
+        ss = ti.tm_sec;
+    } else {
+        int64_t sec = esp_timer_get_time() / 1000000LL;
+        hh = (int)((sec / 3600) % 24);
+        mm = (int)((sec / 60) % 60);
+        ss = (int)(sec % 60);
+    }
 
     char time_buf[24];
     snprintf(time_buf, sizeof(time_buf), "%02d:%02d:%02d", hh, mm, ss);
