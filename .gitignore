@@ -1,0 +1,27 @@
+# ESP-IDF build artifacts
+firmware/build/
+firmware/sdkconfig
+firmware/sdkconfig.old
+firmware/managed_components/
+firmware/dependencies.lock
+
+# Secrets / local Wi-Fi overrides (never commit credentials)
+*.env
+*secrets*.h
+wifi_credentials.h
+
+# Android / Gradle (for future android-app/)
+android-app/.gradle/
+android-app/build/
+android-app/*/build/
+android-app/local.properties
+android-app/.idea/
+*.iml
+*.keystore
+*.jks
+
+# OS / Editor
+.DS_Store
+Thumbs.db
+.vscode/
+*.log

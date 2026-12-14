@@ -1,0 +1,22 @@
+menu "Oven PID Controller Configuration"
+
+    config OVEN_SIMULATION_MODE
+        bool "啟用虛擬烤箱模擬模式（硬體未接時使用）"
+        default y
+        help
+            啟用後不需連接外部 MAX31855 與 PCF8574T，改由內部物理模型模擬烤箱升溫、
+            餘熱慣性與故障事件，方便提前測試螢幕 UI、PID 演算法與 Android App 連線。
+
+    config OVEN_LCD_INVERT_COLOR
+        bool "TFT 螢幕色彩反相（若白底變黑底請切換此項）"
+        default n
+        help
+            不同批次的 ESP32-2432S028 雙 USB 版 ST7789 面板可能需要開啟色彩反相。
+
+    config OVEN_LCD_BGR_ORDER
+        bool "TFT 螢幕使用 BGR 色彩順序（若紅藍顛倒請切換此項）"
+        default y
+        help
+            若螢幕上方的紅色區塊顯示為藍色，請透過 menuconfig 切換此選項。
+
+endmenu

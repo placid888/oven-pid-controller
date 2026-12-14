@@ -1,0 +1,94 @@
+# 雙加熱管獨立 PID 烤箱溫控系統（ESP32-2432S028 + Kotlin Android App）
+
+將家用烤箱改裝為「**上火、下火獨立雙 PID 溫控系統**」，兼顧 **低溫優格發酵（40°C～45°C、嚴防過衝）** 與 **一般烘焙（60°C～250°C）**，搭配 2.8 吋觸控螢幕、30A 總控安全繼電器、照明燈與循環風扇控制，以及未來 Kotlin Android App 區域網路即時監控與預約定時。
+
+---
+
+## 專案架構（Monorepo）
+
+```text
+oven-pid-controller/
+├── README.md                # 本文件（規格書、接線表與即時開發進度）
+├── firmware/                # ESP-IDF v5.5 韌體（ESP32-2432S028 雙 USB 版）
+│   ├── CMakeLists.txt
+│   ├── sdkconfig.defaults
+│   └── main/
+│       ├── CMakeLists.txt
+│       ├── Kconfig.projbuild
+│       ├── board_pins.h     # GPIO 與 PCF8574T 位元定義
+│       └── app_main.c       # 系統進入點（目前為階段 1 螢幕/觸控點亮測試）
+├── android-app/             # 預留：Kotlin Android App（階段 3 開發）
+└── docs/                    # 預留：接線圖、REST/WebSocket API 文件
+```
+
+---
+
+## 硬體規格與腳位分配（定案：方案 A 免焊改板）
+
+### 主控與顯示
+- **開發板**：ESP32-2432S028（雙 USB 改版：Micro-USB + Type-C，ESP-WROOM-32）
+- **螢幕**：2.8 吋 240×320 TFT（HSPI：`MOSI=13`, `MISO=12`, `SCLK=14`, `CS=15`, `DC=2`, `BL=21`）
+- **觸控**：XPT2046 電阻觸控（軟體 SPI：`CLK=25`, `MOSI=32`, `MISO=39`, `CS=33`, `IRQ=36`）
+- **預留語音**：板載 `Speak` 2P 接口（`GPIO 26`，未來擴充語音提示用）
+
+### 外部控制與感測腳位表
+| 來源接口 | ESP32 腳位 | 連接目標 | 備註與安全設計 |
+| :--- | :--- | :--- | :--- |
+| **TF 卡槽排線** | `GPIO 18` | 雙 MAX31855 `CLK` | VSPI CLK（降頻 1～2 MHz 抗干擾） |
+| **TF 卡槽排線** | `GPIO 19` | 雙 MAX31855 `DO (MISO)` | VSPI MISO（MAX31855 無需 MOSI） |
+| **TF 卡槽排線** | `GPIO 5` | 上火 MAX31855 `CS_TOP` | Active-LOW；開機預設 HIGH = 安全未選取 |
+| **TF 卡槽排線** | `GPIO 23` | 下火 MAX31855 `CS_BOT` | Active-LOW；感測端並聯 `0.1µF (104)` 電容 |
+| **4P 1.25mm 擴充座** | `GPIO 22` | 準位轉換 `LV` → PCF8574T `SCL` | I2C 100kHz + 軟體 Bus Recovery |
+| **4P 1.25mm 擴充座** | `GPIO 27` | 準位轉換 `LV` → PCF8574T `SDA` | 同上 |
+| **PCF8574T (5V)** | `P0` / `P1` | 上火 SSR `-` / 下火 SSR `-` | SSR `+` 接 5V；上電 HIGH=關、LOW=導通 |
+| **PCF8574T (5V)** | `P2` | **30A 總控繼電器**（LOW 觸發） | 串聯 AC 加熱總迴路，防待機帶電與 SSR 擊穿 |
+| **PCF8574T (5V)** | `P3` / `P4` | **2 路 10A 紅板**（燈 / 風扇） | 跳線設 LOW 觸發；燈泡可作為優格微幅保溫選項 |
+| **PCF8574T (5V)** | `P5`～`P7` | 預留 | 蜂鳴器、烤箱門微動開關等 |
+
+### 硬體安全紅線
+1. **AC 總火線必須保留原烤箱機械式溫度保險絲／超溫斷路開關**。
+2. **總控繼電器必須使用 20A～30A 規格**（不可用 10A 小繼電器切總加熱迴路）。
+3. **K 型熱電偶探頭不可接觸烤箱接地金屬外殼**（避免 MAX31855 報 `SCG` 短路錯誤）。
+4. **SSR 須加裝散熱片與散熱膏**，並遠離高溫腔體。
+
+---
+
+## 軟體架構特色（ESP-IDF + FreeRTOS）
+
+- **雙核心隔離**：
+  - **Core 1（高優先權）**：MAX31855 讀取、雙迴路獨立 PID + TPO、故障鎖定保護、智慧雙軌預約定時、TWDT 看門狗。
+  - **Core 0（一般優先權）**：TFT 觸控 UI、Wi-Fi、SNTP 台灣時區校時（`CST-8`）、HTTP REST API + WebSocket（Port 80）+ mDNS（`oven.local`）。
+- **低溫優格防過衝**：10～20 秒長 TPO 週期、輸出上限限幅（5%～15%）、積分分離、量測值微分煞車、超溫硬切天花板、可選「傳統燈泡輔助保溫」與循環風扇均溫。
+- **智慧雙軌預約定時**：無 Wi-Fi 時使用倒數計時；連上 Wi-Fi 自動 NTP 對時，支援指定時間啟動與關機。
+- **虛擬烤箱模擬模式（`CONFIG_OVEN_SIMULATION_MODE`）**：硬體尚未到齊前，可直接在 ESP32 實機上跑熱力學模擬、測試螢幕與 Android App 連線；零件到貨後一鍵切回真實硬體模式。
+
+---
+
+## 開發進度追蹤（Roadmap）
+
+- [x] **階段 0：系統架構定案與硬體腳位規劃**（ESP-IDF、方案 A PCF8574T、優格防過衝、雙軌預約定時）
+- [ ] **階段 1：ESP32-2432S028 螢幕與觸控點亮驗證**（✅ 測試韌體已完成並通過 ESP-IDF v5.5.5 編譯，待燒錄實測確認 ST7789/ILI9341、色彩順序與 XPT2046 觸控座標）
+- [ ] **階段 2：ESP32 完整韌體（含虛擬烤箱模擬模式）**
+  - [ ] 雙核心架構、雙迴路獨立 PID 與優格防過衝邏輯
+  - [ ] 安全保護鎖定與智慧雙軌預約定時
+  - [ ] 2.8 吋觸控 UI（主畫面、設定頁、預約頁、故障警報頁）
+  - [ ] Wi-Fi + mDNS + HTTP REST API + WebSocket 即時狀態推播
+- [ ] **階段 3：Kotlin Android App 開發與實機對接**（即時溫度曲線、遠端調溫、燈/風扇控制、預約定時）
+- [ ] **階段 4：外接硬體到貨實裝與安全驗收**（切換真實硬體模式、MAX31855/PCF8574T/SSR/30A 繼電器實測）
+
+---
+
+## 建置與燒錄方式（ESP-IDF v5.5）
+
+```powershell
+# 1. 載入 ESP-IDF 環境
+C:\Espressif\frameworks\esp-idf-v5.5.5\export.ps1
+
+# 2. 進入韌體目錄並編譯
+cd firmware
+idf.py set-target esp32
+idf.py build
+
+# 3. 燒錄並開啟序列埠監視器（請替換為實際 COM 埠）
+idf.py -p COM3 flash monitor
+```
